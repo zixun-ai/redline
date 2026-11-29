@@ -4,7 +4,7 @@
 
 Redline is a local-first résumé editor. Edit the sample résumé, compare AI suggestions with the original text, and export to PDF. Suggestions change the résumé after you accept them.
 
-[Try Redline in your browser](https://zixun-ai.github.io/redline/) · [Offline HTML](./Redline.html) · [中文使用说明](#中文使用说明)
+[Try Redline in your browser](https://zixun-ai.github.io/redline/) · [Download offline HTML](https://github.com/zixun-ai/redline/releases/latest/download/Redline.html) · [中文使用说明](#中文使用说明)
 
 [![Watch the 42-second Redline demo](./docs/demo-poster.jpg)](https://zixun-ai.github.io/redline/redline-demo.mp4)
 
