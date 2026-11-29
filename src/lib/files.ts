@@ -33,7 +33,7 @@ function joinLines(runs: Run[]): string {
   }).join("\n");
 }
 
-/** A sidebar layout leaves a vertical gutter that no text crosses, somewhere left of the middle. */
+/** A sidebar layout leaves a vertical gutter that no text crosses, between the main column and either sidebar. */
 function findGutter(runs: Run[]): number | null {
   const right = runs.reduce((value, run) => Math.max(value, run.x + run.width), -Infinity);
   const left = runs.reduce((value, run) => Math.min(value, run.x), Infinity);
@@ -41,7 +41,7 @@ function findGutter(runs: Run[]): number | null {
   let reach = left;
   for (const [start, end] of spans) {
     const middle = (reach + start) / 2;
-    const inRange = middle > left + (right - left) * 0.15 && middle < left + (right - left) * 0.6;
+    const inRange = middle > left + (right - left) * 0.15 && middle < left + (right - left) * 0.85;
     if (start - reach >= MIN_GUTTER && inRange) {
       const share = runs.filter((r) => r.x < middle).length / runs.length;
       if (share > 0.15 && share < 0.85) return middle;
@@ -172,16 +172,22 @@ export async function decodePhoto(file: File): Promise<ImageBitmap> {
   return bitmap;
 }
 
+export function drawPhotoCrop(context: CanvasRenderingContext2D, bitmap: ImageBitmap, crop: PhotoCrop) {
+  const rect = photoCropRect(bitmap.width, bitmap.height, crop);
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, 300, 420);
+  context.drawImage(bitmap, rect.x, rect.y, rect.width, rect.height, 0, 0, 300, 420);
+}
+
 /** Keep a small portrait for storage and export; changing its display shape never re-encodes it. */
 export function cropPhoto(bitmap: ImageBitmap, crop: PhotoCrop = DEFAULT_PHOTO_CROP): string {
   try {
-    const rect = photoCropRect(bitmap.width, bitmap.height, crop);
     const canvas = document.createElement("canvas");
     canvas.width = 300;
     canvas.height = 420;
     const context = canvas.getContext("2d");
     if (!context) throw new AiError("浏览器无法处理这张图片，请重试或换一张。");
-    context.drawImage(bitmap, rect.x, rect.y, rect.width, rect.height, 0, 0, 300, 420);
+    drawPhotoCrop(context, bitmap, crop);
     return canvas.toDataURL("image/jpeg", 0.85);
   } catch (e) {
     if (e instanceof AiError) throw e;
@@ -199,5 +205,6 @@ export function download(name: string, content: string, mime = "application/json
   a.href = URL.createObjectURL(new Blob([content], { type: mime }));
   a.download = name;
   a.click();
-  URL.revokeObjectURL(a.href);
+  const url = a.href;
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

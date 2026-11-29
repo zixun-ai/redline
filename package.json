@@ -1,7 +1,7 @@
 {
   "name": "redline",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,13 +12,7 @@
     "verify:release": "node scripts/verify-release.mjs"
   },
   "dependencies": {
-    "@radix-ui/react-checkbox": "^1.4.1",
-    "@radix-ui/react-dialog": "^1.3.1",
-    "@radix-ui/react-slot": "^1.5.0",
-    "@radix-ui/react-tabs": "^1.2.1",
-    "@radix-ui/react-toggle": "^1.2.1",
-    "@radix-ui/react-toggle-group": "^1.2.1",
-    "@radix-ui/react-tooltip": "^1.4.1",
+    "@base-ui/react": "^1.9.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.66.0",
@@ -40,7 +34,7 @@
     "typescript": "^7.0.2",
     "vite": "^6.4.5",
     "vite-plugin-singlefile": "^2.3.4",
-    "vitest": "^3.2.7"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22.13.0"

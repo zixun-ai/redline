@@ -184,6 +184,13 @@ const cases = {
     const initial = await doc(page);
     await tab(page, "版式").click();
     assert.equal(await page.locator("[data-template]").count(), 21);
+    const preview = await page.locator("[data-template] .thumb svg").first().boundingBox();
+    assert.ok(preview && preview.width > 50 && preview.height > preview.width, "the template preview keeps its portrait size");
+    const fontSize = page.getByRole("slider", { name: "字号", exact: true });
+    await fontSize.press("ArrowRight");
+    assert.equal((await doc(page)).design.fontScale, 1.01, "the font-size thumb is accessible after switching panels");
+    await button(page, "100%").click();
+    assert.equal((await doc(page)).design.fontScale, 1);
     await page.getByRole("textbox", { name: "搜索模板" }).fill("分栏");
     assert.equal(await page.locator("[data-template]").count(), 1);
     await page.locator('[data-template="fenlan"]').click();
@@ -196,10 +203,19 @@ const cases = {
     assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
     await tab(page, "内容").click();
     const first = initial.resume.sections[0];
-    await node(page, first.id).getByRole("combobox", { name: `${first.title}显示位置` }).selectOption("side");
+    const placement = node(page, first.id).getByRole("combobox", { name: `${first.title}显示位置` });
+    assert.equal(await placement.innerText(), "跟随模板");
+    await placement.click();
+    await page.getByRole("option", { name: "侧栏", exact: true }).click();
+    assert.equal(await placement.innerText(), "侧栏");
     assert.equal((await doc(page)).resume.sectionPlacement[first.id], "side");
     assert.deepEqual((await doc(page)).resume.sections, initial.resume.sections);
-    await node(page, first.id).getByRole("combobox", { name: `${first.title}显示位置` }).selectOption("");
+    await placement.press("Enter");
+    await page.getByRole("option", { name: "侧栏", exact: true }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.closest('[role="option"], [role="listbox"]'));
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Enter");
+    assert.equal(await placement.innerText(), "跟随模板");
     assert.equal((await doc(page)).resume.sectionPlacement[first.id], undefined);
     await tab(page, "版本").click();
     for (const label of ["导出 Markdown", "导出纯文本"]) {

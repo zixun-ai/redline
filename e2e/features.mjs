@@ -329,23 +329,23 @@ ok(await firstMove.isDisabled() && await opacityOf(firstMove) === "0", "a disabl
 await page.locator(".group-head").first().hover();
 ok(await opacityOf(firstMove) === "0.38", "a disabled move button shows dimmed on hover");
 
-// Focus ring: a mouse click on a tab draws none, arrow keys do. Chrome only misjudges a page with no pointer history.
+// Mouse selection stays quiet. Arrow-key selection must focus the tab and display the theme ring.
 const focusContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 const fresh = await focusContext.newPage();
 await fresh.goto(page.url());
 const tab = (name) => fresh.getByRole("tab", { name, exact: true });
-const ring = () => fresh.evaluate(() => {
-  const s = getComputedStyle(document.querySelector('[role="tab"][data-state="active"]'));
-  return s.outlineStyle === "none" ? "none" : `${s.outlineWidth} ${s.outlineColor}`;
-});
 await tab("版式").click();
-ok(await ring() === "none", "a first click on a tab draws no focus ring");
-await tab("版式").click();
+ok(await tab("版式").evaluate(el => !el.matches(":focus-visible") && getComputedStyle(el).boxShadow === "none"),
+  "a first click on a tab draws no focus ring");
 await fresh.keyboard.press("ArrowRight");
-await fresh.waitForFunction(() => document.activeElement?.textContent === "版本", null, { timeout: 2000 });
-const keyRing = await ring();
-// Ink, not red: red on this page always means a correction.
-ok(await tab("版本").getAttribute("data-state") === "active" && keyRing === "2px rgb(33, 31, 27)", `arrow keys move between tabs with an ink focus ring (${keyRing})`);
+await fresh.waitForFunction(() => {
+  const tab = document.activeElement;
+  if (tab?.textContent !== "版本" || tab.getAttribute("aria-selected") !== "true" || !tab.matches(":focus-visible")) return false;
+  const style = getComputedStyle(tab);
+  return style.boxShadow.includes("0px 0px 0px 2px") &&
+    style.getPropertyValue("--tw-ring-color").trim() === style.getPropertyValue("--ring").trim();
+}, null, { timeout: 2000 });
+ok(true, "arrow keys select the next tab and display its two-pixel theme focus ring");
 await focusContext.close();
 
 ok(errors.length === 0, `no page errors ${errors.join(" | ")}`);

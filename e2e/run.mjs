@@ -46,14 +46,17 @@ await page.getByRole("textbox", { name: "API Key", exact: true }).fill("bad");
 await page.getByRole("button", { name: "验证并保存" }).click();
 await page.getByText("API Key 无效").waitFor();
 ok(true, "a rejected key shows an error");
+await page.getByRole("button", { name: "关闭" }).click();
+await page.locator(".dialog").waitFor({ state: "detached" });
+ok(await page.locator(".composer textarea").inputValue() === "突出成果", "the draft survives canceling the key dialog");
+
+nextReply = { action: "edit", reply: "改成了结果导向。", why: "原文没有成果", after: { text: "主导客户管理系统迭代，转化率提升 30%，使用 Python 分析数据。" } };
+await page.locator(".composer textarea").press("Enter");
+await page.getByRole("dialog", { name: "连接 DeepSeek" }).waitFor();
 await page.getByRole("textbox", { name: "API Key", exact: true }).fill("sk-test");
 await page.getByRole("checkbox", { name: "记住 API Key", exact: true }).check();
 await page.getByRole("button", { name: "验证并保存" }).click();
 await page.locator(".dialog").waitFor({ state: "detached" });
-ok(await page.locator(".composer textarea").inputValue() === "突出成果", "the draft survives the key dialog");
-
-nextReply = { action: "edit", reply: "改成了结果导向。", why: "原文没有成果", after: { text: "主导客户管理系统迭代，转化率提升 30%，使用 Python 分析数据。" } };
-await page.locator(".composer textarea").press("Enter");
 await page.locator(".proposal").waitFor();
 const req = requests.at(-1).body;
 ok(req.model === "deepseek-flash", "uses deepseek-flash");

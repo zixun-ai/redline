@@ -1,0 +1,41 @@
+name: Regression checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  regressions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check editor storage ownership
+        run: node scripts/check-editor-storage.mjs
+      - name: Check storage model and historical counterexamples
+        run: node verification/storage-model.mjs
+      - name: Check the import model and historical counterexample
+        run: node verification/import-model.mjs
+      - name: Check the Key continuation model and historical counterexample
+        run: node --experimental-strip-types verification/key-resume-model.mjs
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Check editor lifecycles in Chrome
+        run: node e2e/regressions.mjs tabs key saving import importDraft
+      - name: Check streamed import in Chrome
+        run: node e2e/ai-upgrades.mjs streaming_import
+      - name: Check rollback and recovery in real IndexedDB
+        run: node e2e/audit-regressions.mjs partial_save legacy_migration migration_write_failure
+      - name: Check actions that need a verified Key
+        run: node e2e/audit-regressions.mjs comment_without_key reply_without_key retry_without_key

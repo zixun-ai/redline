@@ -1,5 +1,11 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { AlignCenter, AlignLeft, AlignRight, ArrowUp, Bold, ChevronRight, Italic, Loader2, Pencil, TextQuote, Type, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "./ui/badge";
+import { Toolbar, ToolbarButton, ToolbarSeparator } from "./ui/toolbar";
 import { Toggle } from "@/components/ui/toggle";
 import { useLanguage } from "@/lib/language";
 import { cn, isFresh, scrollMotion } from "@/lib/utils";
@@ -136,6 +142,7 @@ export function Canvas(p: Props) {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoteRects, setQuoteRects] = useState<Rect[]>([]);
   const [manual, setManual] = useState<ManualDraft | null>(null);
+  const manualDrafts = useRef(new Map<string, ManualDraft>());
   const [manualError, setManualError] = useState<"" | "changed" | "invalid">("");
   const [expandedPins, setExpandedPins] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -161,7 +168,7 @@ export function Canvas(p: Props) {
     const base = page.getBoundingClientRect();
     const next: Record<string, Rect> = {};
     for (const id of new Set([...open.map((t) => t.targetId), ...(composerId ? [composerId] : []), ...(cursor ? [cursor] : []), ...draftKey.split(" ").filter(Boolean)])) {
-      const r = page.querySelector(`[data-node="${id}"]`)?.getBoundingClientRect();
+      const r = page.querySelector(`[data-node="${CSS.escape(id)}"]`)?.getBoundingClientRect();
       if (!r) continue;
       next[id] = {
         top: (r.top - base.top) / zoom, left: (r.left - base.left) / zoom,
@@ -172,6 +179,9 @@ export function Canvas(p: Props) {
     const content = page.firstElementChild as HTMLElement;
     const h = Math.max(content.scrollHeight, A4_H);
     setHeight(h);
+  }, [open, composerId, cursor, draftKey, zoom]);
+
+  const measurePrint = useCallback(() => {
     const committed = printRef.current?.firstElementChild as HTMLElement | null;
     if (!committed) return;
     // Columns use the same fragmentation rules and printable height as @page. Dividing a continuous
@@ -194,22 +204,28 @@ export function Canvas(p: Props) {
     const ids = overflowing.filter((el) => !overflowing.some((child) => child !== el && el.contains(child))).map((el) => el.dataset.node!);
     if (!ids.length && committed.scrollWidth > committed.clientWidth + 1) ids.push("basics");
     onHorizontalOverflow?.(ids);
-  }, [open, composerId, cursor, draftKey, zoom, onOverflow, onHorizontalOverflow, onPageCount, committedDesign.fontScale, committedDesign.pageLimit]);
+  }, [onOverflow, onHorizontalOverflow, onPageCount, committedDesign.fontScale, committedDesign.pageLimit]);
 
-  useLayoutEffect(measure, [measure, resume, design, committedResume, committedDesign]);
+  useLayoutEffect(measure, [measure, resume, design]);
   useEffect(() => {
     const ro = new ResizeObserver(measure);
     if (pageRef.current) ro.observe(pageRef.current.firstElementChild as Element);
+    return () => ro.disconnect();
+  }, [measure]);
+
+  useLayoutEffect(measurePrint, [measurePrint, committedResume, committedDesign]);
+  useEffect(() => {
+    const ro = new ResizeObserver(measurePrint);
     if (printRef.current) ro.observe(printRef.current.firstElementChild as Element);
     if (paginationRef.current) ro.observe(paginationRef.current.firstElementChild as Element);
     return () => ro.disconnect();
-  }, [measure]);
+  }, [measurePrint]);
 
   useLayoutEffect(() => {
     // Delete only our transient highlight; other features may own registry entries.
     const registry = globalThis.CSS?.highlights;
     registry?.delete("redline-quote");
-    const host = quote && quote.id === selectedId ? pageRef.current?.querySelector<HTMLElement>(`[data-node="${quote.id}"]`) : null;
+    const host = quote && quote.id === selectedId ? pageRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(quote.id)}"]`) : null;
     const payload = quote ? getPayload(resume, quote.id) : null;
     const range = host && payload && "text" in payload && payload.text.slice(quote!.start, quote!.end) === quote!.text
       ? sourceRange(host, quote!.start, quote!.end) : null;
@@ -226,7 +242,7 @@ export function Canvas(p: Props) {
   /** Scrolls a component to the upper third of the canvas, unless it's already in view. */
   const bringIntoView = useCallback((id: string, behavior: ScrollBehavior) => {
     const canvas = canvasRef.current;
-    const r = pageRef.current?.querySelector(`[data-node="${id}"]`)?.getBoundingClientRect();
+    const r = pageRef.current?.querySelector(`[data-node="${CSS.escape(id)}"]`)?.getBoundingClientRect();
     if (!canvas || !r) return;
     const view = canvas.getBoundingClientRect();
     if (r.top >= view.top + 16 && r.bottom <= view.bottom - 16) return;
@@ -280,14 +296,16 @@ export function Canvas(p: Props) {
     const node = findNode(committedResume, id);
     const payload = getPayload(committedResume, id);
     if (!node || !payload) return;
-    const fields = editableFields(node.type, payload);
-    const placeholderText = placeholder?.textContent ?? "";
+    const saved = manualDrafts.current.get(id);
+    const fields = editableFields(node.type, saved?.payload ?? payload);
+    const placeholderText = placeholder?.textContent ?? (quote?.id === id ? quote.text : "");
     const field = placeholderText ? fields.find((f) => f.value.includes(placeholderText)) : undefined;
-    const rawStart = Number(placeholder?.dataset.sourceStart);
-    const start = field ? field.key === "text" && Number.isSafeInteger(rawStart) ? rawStart : field.value.indexOf(placeholderText) : 0;
+    const rawStart = placeholder ? Number(placeholder.dataset.sourceStart) : quote?.start ?? -1;
+    const start = field ? field.key === "text" && field.value.slice(rawStart, rawStart + placeholderText.length) === placeholderText ? rawStart : field.value.indexOf(placeholderText) : 0;
     setManual({
       id, type: node.type, before: JSON.stringify(payload), payload: structuredClone(payload),
       prose: committedResume.sections.some((s) => s.id === id && s.kind === "text"),
+      ...saved,
       select: field ? { key: field.key, start, end: start + placeholderText.length } : undefined,
     });
     setManualError("");
@@ -305,6 +323,7 @@ export function Canvas(p: Props) {
     const value = validatePayload(manual.type, manual.payload, true);
     if (!value) { setManualError("invalid"); return; }
     p.onManualEdit(manual.id, value);
+    manualDrafts.current.delete(manual.id);
     closeComposer();
   };
 
@@ -374,7 +393,7 @@ export function Canvas(p: Props) {
 
   const box = composerId ? rects[composerId] : undefined;
   const quoted = quote && quote.id === composerId ? quote.text : null;
-  const rule = (id: string | null, css: string) => (id ? `.page-live [data-node="${id}"]{${css}}` : "");
+  const rule = (id: string | null, css: string) => (id ? `.page-live [data-node="${CSS.escape(id)}"]{${css}}` : "");
   const hot = threads.find((t) => t.id === p.hotThreadId && !t.resolved);
   // Pointing is a hairline at half strength; choosing is a firm line with the component's name on its corner.
   const highlight =
@@ -384,7 +403,7 @@ export function Canvas(p: Props) {
     rule(p.previewId, "background:rgba(31,107,69,.1);outline:1.5px solid var(--add);outline-offset:3px;border-radius:2px;") +
     p.flashIds.map((id) => rule(id, "animation:var(--flash);")).join("") +
     threads.filter((t) => p.busy.has(t.id)).map((t) => rule(t.targetId, "animation:reading 1.5s ease-in-out infinite;")).join("") +
-    (cursor ? `@media screen{.page-live.roaming:focus [data-node="${cursor}"]{outline:1.5px solid var(--pen);outline-offset:3px;border-radius:2px;}}` : "");
+    (cursor ? `@media screen{.page-live.roaming:focus [data-node="${CSS.escape(cursor)}"]{outline:1.5px solid var(--pen);outline-offset:3px;border-radius:2px;}}` : "");
   // Stepping with the keys, the component under the cursor wears its name, as a layer does in a design tool. A click
   // doesn't need it: the composer that opens names it in its breadcrumb, and a tag would cover the line above.
   const tagged = cursor && !selectedId ? cursor : null;
@@ -402,7 +421,7 @@ export function Canvas(p: Props) {
             This says which one the page is. It stays at the top of the view, so it never covers the text it is about. */}
         {(p.previewId || p.previewWhole) && (
           <div className="preview-bar chrome">
-            <span>{p.previewWhole ? t("预览整页样式", "Preview page layout") : t("预览修改", "Preview changes")}<i />{t("接受后才会生效", "Accept to apply")}</span>
+            <Badge variant="outline" className="gap-1.5">{p.previewWhole ? t("预览整页样式", "Preview page layout") : t("预览修改", "Preview changes")}<i />{t("接受后才会生效", "Accept to apply")}</Badge>
           </div>
         )}
         <div
@@ -426,9 +445,9 @@ export function Canvas(p: Props) {
         {quoteRects.map((r, i) => <span key={i} className="quote-selection chrome" aria-hidden="true" style={{ top: r.top, left: r.left, width: r.right - r.left, height: r.bottom - r.top }} />)}
 
         {tagged && tagBox && (
-          <span className="sel-tag chrome" aria-hidden="true" style={{ top: (tagBox.top - ringReach()) * zoom, left: (tagBox.left - ringReach()) * zoom }}>
+          <Badge size="sm" className="sel-tag chrome absolute" aria-hidden="true" style={{ top: (tagBox.top - ringReach()) * zoom, left: (tagBox.left - ringReach()) * zoom }}>
             {findNode(resume, tagged, english)?.label}
-          </span>
+          </Badge>
         )}
 
         {Array.from({ length: Math.max(0, Math.ceil((height - 1) / A4_H) - 1) }, (_, i) => (
@@ -446,25 +465,25 @@ export function Canvas(p: Props) {
             : 0;
           return (
             <Fragment key={id}>
-              {grouped ? <button
-                className={cn("pin pin-group chrome", group.some(({ thread }) => thread.id === p.activeThreadId) && "on", group.some(({ thread }) => thread.id === p.hotThreadId) && "hot")}
+              {grouped ? <button type="button"
+                className={cn("pin pin-group chrome absolute h-[22px] w-[34px] p-0 sm:h-[22px] sm:w-[34px]", group.some(({ thread }) => thread.id === p.activeThreadId) && "on", group.some(({ thread }) => thread.id === p.hotThreadId) && "hot")}
                 style={{ top: r.top * zoom - 11, left, animationDelay: arrival ? `${arrival * 40}ms` : undefined }}
                 aria-label={t(`展开此组件的 ${group.length} 条批注`, `Show ${group.length} comments on this element`)} aria-expanded={expandedPins === id}
                 onClick={() => setExpandedPins(expandedPins === id ? null : id)}>{group.length}</button>
-                : group.map(({ thread, number }, i) => <button key={thread.id}
-                  className={cn("pin chrome", thread.id === p.activeThreadId && "on", thread.id === p.hotThreadId && "hot")}
+                : group.map(({ thread, number }, i) => <button type="button" key={thread.id}
+                  className={cn("pin chrome absolute size-[22px] p-0 sm:size-[22px]", thread.id === p.activeThreadId && "on", thread.id === p.hotThreadId && "hot")}
                   style={{ top: r.top * zoom - 11, left: left + i * 26, animationDelay: arrival ? `${arrival * 40}ms` : undefined }}
                   onClick={() => p.onOpenThread(thread)} aria-label={t(`打开第 ${number} 条批注`, `Open comment ${number}`)}>
                   {p.busy.has(thread.id) ? <Loader2 size={12} className="spin" /> : number}
                 </button>)}
-              {grouped && expandedPins === id && <div className="pin-list chrome" role="group" aria-label={t("此组件的批注", "Comments on this element")}
+              {grouped && expandedPins === id && <Card className="pin-list chrome absolute grid" role="group" aria-label={t("此组件的批注", "Comments on this element")}
                 style={{ top: r.top * zoom + 16, left: Math.max(4, Math.min(left, A4_W * zoom - 240 - 8)) }}
                 onKeyDown={(e) => { if (e.key === "Escape") setExpandedPins(null); }}>
-                {group.map(({ thread, number }) => <button key={thread.id} aria-label={t(`打开第 ${number} 条批注`, `Open comment ${number}`)}
+                {group.map(({ thread, number }) => <Button variant="ghost" size="sm" className="w-full justify-start" key={thread.id} aria-label={t(`打开第 ${number} 条批注`, `Open comment ${number}`)}
                   onClick={() => { p.onOpenThread(thread); setExpandedPins(null); }}>
                   <b>{number}</b><span>{thread.messages.find((m) => m.role === "user")?.text || thread.label}</span>
-                </button>)}
-              </div>}
+                </Button>)}
+              </Card>}
             </Fragment>
           );
         })}
@@ -474,9 +493,9 @@ export function Canvas(p: Props) {
           if (!r || id === selectedId) return null;
           const pins = Math.min(2, open.filter((t) => t.targetId === id).length);
           return (
-            <button
+            <Button size="icon-sm" variant="ghost"
               key={id}
-              className="draft-dot chrome"
+              className="draft-dot chrome absolute size-[22px] p-0 sm:size-[22px]"
               style={{ top: r.top * zoom + (pins ? 16 : -11), left: Math.max(4, Math.min(r.right * zoom + 8, A4_W * zoom - 24)) }}
               title={t("有没发出的批注", "Unsent comment")}
               aria-label={t("继续写没发出的批注", "Continue writing the unsent comment")}
@@ -505,8 +524,11 @@ export function Canvas(p: Props) {
               ? t("原文已变化。请取消后重新打开，避免覆盖新的内容。", "The original text has changed. Cancel and reopen the editor to keep the latest changes.")
               : manualError === "invalid" ? t("内容格式不正确，请检查后再保存。", "Check the format before saving.") : ""}
             onManual={() => beginManual(composerId)}
-            onManualChange={(key, value) => { setManual((current) => current ? { ...current, payload: editPayloadField(current.type, current.payload, key, value) } : null); setManualError(""); }}
-            onManualCancel={() => { setManual(null); setManualError(""); }}
+            onManualChange={(key, value) => { if (!manual) return;
+              const next = { ...manual, payload: editPayloadField(manual.type, manual.payload, key, value) };
+              manualDrafts.current.set(manual.id, next);
+              setManual(next); setManualError(""); }}
+            onManualCancel={() => { manualDrafts.current.delete(composerId); setManual(null); setManualError(""); }}
             onManualSave={saveManual}
             formatOpen={formatOpen}
             onFormatOpen={(next) => {
@@ -573,9 +595,9 @@ const EDGE = 8;
  * rounds down to whole device pixels (1px on a 1x screen). */
 const ringReach = () => 3 + Math.max(1, Math.floor(1.5 * devicePixelRatio)) / devicePixelRatio;
 
-const FORMAT = "h-[26px] min-w-7 px-0 text-muted-foreground data-[state=on]:bg-pen-soft data-[state=on]:text-pen pointer-coarse:size-11 pointer-coarse:min-w-11";
+const FORMAT = "size-7 min-w-0 p-0 pointer-coarse:size-11";
 
-const TEXT_COLORS = [{ id: "#B4351F", label: ["红色", "Red"] }, { id: "#1D4F91", label: ["蓝色", "Blue"] }, { id: "#1F6B45", label: ["绿色", "Green"] }] as const;
+const TEXT_COLORS = [{ id: "", label: ["默认颜色", "Default color"] }, { id: "#B4351F", label: ["红色", "Red"] }, { id: "#1D4F91", label: ["蓝色", "Blue"] }, { id: "#1F6B45", label: ["绿色", "Green"] }] as const;
 
 const ALIGNS: { id: Align; label: readonly [string, string]; Icon: typeof AlignLeft }[] = [
   { id: "left", label: ["左对齐", "Align left"], Icon: AlignLeft },
@@ -608,7 +630,7 @@ function Composer({ targetId, path, quote, style, onStyle, chips, box, zoom, sta
   useEffect(() => {
     if (leaving) return;
     if (manual) {
-      const target = manual.select ? rootRef.current?.querySelector<HTMLTextAreaElement | HTMLInputElement>(`[data-edit-field="${manual.select.key}"]`) : rootRef.current?.querySelector<HTMLTextAreaElement | HTMLInputElement>("[data-edit-field]");
+      const target = manual.select ? rootRef.current?.querySelector<HTMLTextAreaElement | HTMLInputElement>(`[data-edit-field="${CSS.escape(manual.select.key)}"]`) : rootRef.current?.querySelector<HTMLTextAreaElement | HTMLInputElement>("[data-edit-field]");
       target?.focus({ preventScroll: true });
       if (manual.select) target?.setSelectionRange(manual.select.start, manual.select.end);
     } else ref.current?.focus({ preventScroll: true });
@@ -658,54 +680,68 @@ function Composer({ targetId, path, quote, style, onStyle, chips, box, zoom, sta
   const position = above ? { bottom: stageHeight - box.top * zoom + GAP + shift } : { top: box.bottom * zoom + GAP + shift };
 
   return (
-    <div ref={rootRef} className={cn("composer chrome", above && "above", leaving && "leaving")} style={{ ...position, left, width }}
+    <Card ref={rootRef} className={cn("composer chrome absolute block rounded-xl", above && "above", leaving && "leaving")} style={{ ...position, left, width }}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) onClose(); }}>
       <div className="composer-head">
         <nav className="crumbs" aria-label={t("批注范围", "Comment scope")}>
           {path.map((c, i) => (
             <Fragment key={c.id}>
               {i > 0 && <ChevronRight size={12} aria-hidden="true" />}
-              {i < path.length - 1 ? <button onClick={() => onPick(c.id)}>{c.name}</button> : <span aria-current="true">{c.name}</span>}
+              {i < path.length - 1 ? <Button variant="ghost" size="xs" className="min-w-0 px-1" onClick={() => onPick(c.id)}>{c.name}</Button> : <span aria-current="true">{c.name}</span>}
             </Fragment>
           ))}
         </nav>
-        {!manual && <button className="manual-entry" onClick={onManual}><Pencil size={12} />{t("直接改字", "Edit text")}</button>}
-        {!manual && <IconButton size="icon-sm" label={formatOpen ? t("收起格式", "Hide formatting") : t("展开格式", "Show formatting")} aria-expanded={formatOpen} className={formatOpen ? "text-pen" : undefined}
+        {!manual && <Button variant="ghost" size="xs" className="manual-entry px-1.5" onClick={onManual}><Pencil size={12} />{t("直接改字", "Edit text")}</Button>}
+        {!manual && <IconButton size="icon-xs" label={formatOpen ? t("收起格式", "Hide formatting") : t("展开格式", "Show formatting")} aria-expanded={formatOpen} className={formatOpen ? "bg-accent text-foreground" : undefined}
           onClick={() => onFormatOpen(!formatOpen)}><Type size={14} /></IconButton>}
-        <IconButton size="icon-sm" label={t("取消选中", "Clear selection")} onClick={onClose}><X size={14} /></IconButton>
+        <IconButton size="icon-xs" label={t("取消选中", "Clear selection")} onClick={onClose}><X size={14} /></IconButton>
       </div>
       {formatOpen && !manual && (
-        <div className="format" role="toolbar" aria-label={t("组件格式", "Text formatting")}>
-          {ALIGNS.map(({ id, label: name, Icon }) => (
-            <Toggle key={id} className={FORMAT} size="sm" title={name[english ? 1 : 0]} aria-label={name[english ? 1 : 0]} pressed={style.align === id}
-              onPressedChange={(on) => onStyle({ align: on ? id : undefined })}><Icon size={15} /></Toggle>
+        <Toolbar className="format flex-wrap items-center gap-0.5" aria-label={t("组件格式", "Text formatting")}>
+          {ALIGNS.map(({ id, label, Icon }) => (
+            <ToolbarButton key={id} title={label[english ? 1 : 0]} aria-label={label[english ? 1 : 0]}
+              render={<Toggle className={FORMAT} size="sm" pressed={style.align === id}
+                onPressedChange={(on) => onStyle({ align: on ? id : undefined })} />}>
+              <Icon size={15} />
+            </ToolbarButton>
           ))}
-          <i />
-          <Toggle className={FORMAT} size="sm" title={t("加粗", "Bold")} aria-label={t("加粗", "Bold")} pressed={!!style.bold} onPressedChange={(bold) => onStyle({ bold })}><Bold size={15} /></Toggle>
-          <Toggle className={FORMAT} size="sm" title={t("斜体", "Italic")} aria-label={t("斜体", "Italic")} pressed={!!style.italic} onPressedChange={(italic) => onStyle({ italic })}><Italic size={15} /></Toggle>
-          <i />
-          <button className={style.color ? "color-dot" : "color-dot on"} title={t("默认颜色", "Default color")} aria-label={t("默认颜色", "Default color")} aria-pressed={!style.color} onClick={() => onStyle({ color: "" })}><span style={{ background: "#2a2a2a" }} /></button>
-          {TEXT_COLORS.map(({ id, label: name }) => (
-            <button key={id} className={style.color?.toUpperCase() === id ? "color-dot on" : "color-dot"} title={name[english ? 1 : 0]} aria-label={name[english ? 1 : 0]} aria-pressed={style.color?.toUpperCase() === id}
-              onClick={() => onStyle({ color: id })}><span style={{ background: id }} /></button>
-          ))}
-        </div>
+          <ToolbarSeparator />
+          <ToolbarButton title={t("加粗", "Bold")} aria-label={t("加粗", "Bold")}
+            render={<Toggle className={FORMAT} size="sm" pressed={!!style.bold} onPressedChange={(bold) => onStyle({ bold })} />}>
+            <Bold size={15} />
+          </ToolbarButton>
+          <ToolbarButton title={t("斜体", "Italic")} aria-label={t("斜体", "Italic")}
+            render={<Toggle className={FORMAT} size="sm" pressed={!!style.italic} onPressedChange={(italic) => onStyle({ italic })} />}>
+            <Italic size={15} />
+          </ToolbarButton>
+          <ToolbarSeparator />
+          {TEXT_COLORS.map(({ id, label }) => {
+            const selected = (style.color ?? "").toUpperCase() === id;
+            return (
+              <ToolbarButton key={id} title={label[english ? 1 : 0]} aria-label={label[english ? 1 : 0]}
+                aria-pressed={selected} onClick={() => onStyle({ color: id })}
+                render={<Button size="icon-xs" variant="ghost" className={cn("color-dot p-0", selected && "on")} />}>
+                <span style={{ background: id || "#2a2a2a" }} />
+              </ToolbarButton>
+            );
+          })}
+        </Toolbar>
       )}
       {manual ? <>
         <p className="manual-hint">{t("直接修改原文 · 无需 API Key", "Edit text directly · No API key required")}</p>
         <div className="manual-fields">
           {editableFields(manual.type, manual.payload, english).filter((f) => !manual.prose || f.key === "title" || f.key === "items.0.bullets.0").map((field) => <label key={field.key}>
             <span>{manual.prose && field.key === "items.0.bullets.0" ? t("正文", "Body text") : field.label}</span>
-            {field.multiline ? <textarea data-edit-field={field.key} rows={manual.type === "bullet" || manual.type === "summary" || manual.type === "field" ? 4 : 2}
+            {field.multiline ? <Textarea size="sm" data-edit-field={field.key} rows={manual.type === "bullet" || manual.type === "summary" || manual.type === "field" ? 4 : 2}
               value={field.value} onChange={(e) => onManualChange(field.key, e.target.value)} />
-              : <input data-edit-field={field.key} value={field.value} onChange={(e) => onManualChange(field.key, e.target.value)} />}
+              : <Input size="sm" data-edit-field={field.key} value={field.value} onChange={(e) => onManualChange(field.key, e.target.value)} />}
           </label>)}
         </div>
         {manualError && <p className="manual-error" role="alert">{manualError}</p>}
-        <div className="manual-actions"><button onClick={onManualCancel}>{t("取消", "Cancel")}</button><button className="manual-save" onClick={onManualSave}>{t("保存修改", "Save changes")}</button></div>
+        <div className="manual-actions"><Button variant="outline" size="sm" onClick={onManualCancel}>{t("取消", "Cancel")}</Button><Button size="sm" className="manual-save" onClick={onManualSave}>{t("保存修改", "Save changes")}</Button></div>
       </> : <>
       {quote && <p className="quote"><TextQuote size={13} /><span>{quote}</span></p>}
-      <textarea
+      <Textarea unstyled className="min-h-0 max-sm:min-h-0 px-0 py-1"
         ref={ref}
         rows={1}
         aria-label={quote ? t("选中文字的修改要求", "Edit request for selected text") : t("批注修改要求", "Edit request")}
@@ -716,11 +752,11 @@ function Composer({ targetId, path, quote, style, onStyle, chips, box, zoom, sta
       />
       <div className="composer-foot">
         <div className="chips">
-          {chips.map((c) => <button key={c} onClick={() => send(draft.trim() ? `${draft.trim()}${t("，", ", ")}${c}` : c)}>{c}</button>)}
+          {chips.map((c) => <Button variant="outline" size="xs" className="px-2" key={c} onClick={() => send(draft.trim() ? `${draft.trim()}${t("，", ", ")}${c}` : c)}>{c}</Button>)}
         </div>
-        <button className="send" disabled={!draft.trim()} onClick={() => send()} aria-label={t("发送", "Send")}><ArrowUp size={15} /></button>
+        <Button size="icon-xs" className="send shrink-0" disabled={!draft.trim()} onClick={() => send()} aria-label={t("发送", "Send")}><ArrowUp size={15} /></Button>
       </div>
       </>}
-    </div>
+    </Card>
   );
 }

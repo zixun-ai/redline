@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 const file = resolve(process.env.REDLINE_HTML ?? "dist/index.html");
 const ok = (c, m) => { if (!c) throw new Error(`FAIL: ${m}`); console.log(`ok - ${m}`); };
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
-const INK = "rgb(33, 31, 27)";
+
 const PEN = [180, 53, 31];
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -53,6 +53,11 @@ function rgba(color) {
   if (m) return [+m[1], +m[2], +m[3], alpha(m[4])];
   m = color.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)/);
   if (m) return [m[1] * 255, m[2] * 255, m[3] * 255, alpha(m[4])];
+  const lch = color.replace(/ none(?=[ )])/g, " 0").match(/^oklch\(([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)/);
+  if (lch) {
+    const h = Number(lch[3]) * Math.PI / 180;
+    color = `oklab(${lch[1]} ${Number(lch[2]) * Math.cos(h)} ${Number(lch[2]) * Math.sin(h)} / ${lch[4] ?? 1})`;
+  }
   m = color.match(/oklab\(([-\d.]+) ([-\d.]+) ([-\d.]+)(?: \/ ([\d.]+))?\)/);
   if (!m) throw new Error(`unknown color ${color}`);
   const [L, a, b] = [+m[1], +m[2], +m[3]];
@@ -93,22 +98,22 @@ async function comment(page, n, text) {
   ok(roamed.length > 0 && roamed.every((c) => isPen(c) && c[3] === 1), "arrow keys move the outline without a fade");
 
   await page.getByLabel("姓名").focus();
-  const border = await page.getByLabel("姓名").evaluate((el) => getComputedStyle(el).borderColor);
-  ok(border === INK, `a focused field turns ink at once, not red and not fading (${border})`);
-
-  const shadows = await page.evaluate(() => {
-    const found = [];
-    const walk = (rules) => {
-      for (const r of rules) {
-        if (r.cssRules) walk(r.cssRules);
-        for (const prop of ["box-shadow", "--tw-shadow"]) { const v = r.style?.getPropertyValue(prop); if (v) found.push(v); }
-      }
-    };
-    for (const sheet of document.styleSheets) walk(sheet.cssRules);
-    return found;
+  const focus = await page.getByLabel("姓名").evaluate(el => {
+    const frame = el.closest('[data-slot="input-control"]');
+    const style = getComputedStyle(frame);
+    const swatch = document.createElement("span");
+    swatch.style.color = "var(--ring)";
+    frame.append(swatch);
+    const ringColor = getComputedStyle(swatch).color;
+    swatch.remove();
+    return el.matches(":focus-visible") && style.borderColor === ringColor && style.getPropertyValue("--tw-ring-shadow").includes("3px");
   });
-  const black = shadows.filter((v) => /#0{6}(?!00)|#0{3}(?!0)|rgba?\(0,? 0,? 0(?!(?:,| \/) ?0[),])/i.test(v));
-  ok(black.length === 0 && shadows.some((v) => /#1c1917/i.test(v)), `every shadow is the frame's warm stone, none Tailwind's black (${black.join(" | ") || "0 black"})`);
+  ok(focus, "keyboard focus shows the coss field ring");
+  const toolbar = await page.getByRole("toolbar", { name: "编辑工具" }).evaluate(el => {
+    const style = getComputedStyle(el);
+    return style.borderTopWidth === "1px" && parseFloat(style.borderRadius) > 0;
+  });
+  ok(toolbar, "the workspace uses the bordered coss toolbar");
   await page.context().close();
 }
 
@@ -116,9 +121,14 @@ async function comment(page, n, text) {
   const page = await open({ key: false });
   // The key's button lives in the comments panel's head, so the whole frame is checked, not just the top bar.
   // Secondary buttons are white and raised now, so "filled" means the primary's ink fill.
-  const filled = () => page.locator(".topbar button, .panel-head button").evaluateAll((els, ink) => els
-    .filter((el) => getComputedStyle(el).backgroundColor === ink)
-    .map((el) => el.textContent.trim()), INK);
+  const filled = () => page.locator(".topbar button, .panel-head button").evaluateAll(els => {
+    const swatch = document.createElement("span");
+    swatch.style.backgroundColor = "var(--primary)";
+    document.body.append(swatch);
+    const primary = getComputedStyle(swatch).backgroundColor;
+    swatch.remove();
+    return els.filter(el => getComputedStyle(el).backgroundColor === primary).map(el => el.textContent.trim());
+  });
   ok(JSON.stringify(await filled()) === JSON.stringify(["填写 API Key"]), "without a key, the key is the one filled button");
   await page.evaluate(() => localStorage.setItem("redline.connection.v1", JSON.stringify({ settings: { baseUrl: "https://api.deepseek.com", model: "deepseek-flash" }, key: "sk-test" })));
   await reload(page);
@@ -190,13 +200,6 @@ async function comment(page, n, text) {
 
 {
   const page = await open();
-  const drift = await page.evaluate(() => {
-    const box = (el) => { const r = document.createRange(); r.selectNodeContents(el); const b = r.getBoundingClientRect(); return [b.left, b.top]; };
-    return [...document.querySelectorAll('[role="tablist"] > .seg-face')].flatMap((face) => {
-      const real = [...face.parentElement.querySelectorAll('[role="tab"]')];
-      return [...face.children].map((span, i) => Math.max(...box(span).map((v, k) => Math.abs(v - box(real[i])[k]))));
-    });
-  });
   const edge = () => page.locator(".panel.left .panel-head").evaluate((el) => {
     const shadow = getComputedStyle(el).boxShadow;
     return shadow === "none" || shadow.startsWith("rgba(0, 0, 0, 0)") ? "none" : shadow;
@@ -205,27 +208,21 @@ async function comment(page, n, text) {
   const form = page.locator(".panel.left .form:not([hidden])");
   await form.evaluate((el) => { el.scrollTop = 40; });
   await page.waitForTimeout(250);
-  ok((await edge()).startsWith("rgba(28, 25, 23, 0.1)"), "scrolling the form draws it");
+  ok(await edge() !== "none", "scrolling the form draws it");
   await page.getByRole("tab", { name: "版本", exact: true }).click();
   await page.waitForTimeout(250);
   ok(await edge() === "none", "and a tab that starts at the top has none, whatever the last tab did");
   await page.getByRole("tab", { name: "内容", exact: true }).click();
   await page.waitForTimeout(300);
-  ok(await form.evaluate((el) => el.scrollTop) === 40 && (await edge()).startsWith("rgba(28, 25, 23, 0.1)"),
+  ok(await form.evaluate((el) => el.scrollTop) === 40 && await edge() !== "none",
     "coming back to a tab finds it where it was left, line and all");
-  ok(drift.length === 5 && Math.max(...drift) < 0.5, `the thumb redraws each label exactly over the real one (${Math.max(...drift).toFixed(2)}px)`);
   await page.getByRole("tab", { name: "版本", exact: true }).click();
-  const mid = await page.evaluate(() => {
-    const plate = document.querySelector(".panel.left .seg-plate");
-    const face = document.querySelector(".panel.left .seg-face");
-    [plate, face].flatMap((el) => el.getAnimations()).forEach((a) => { a.pause(); a.currentTime = 90; });
-    const left = face.getBoundingClientRect();
-    const m = getComputedStyle(face).clipPath.match(/inset\(0px [\d.]+% 0px ([\d.]+)%/);
-    const moving = plate.getBoundingClientRect().left - left.left;
-    return { moving, clip: m ? (+m[1] / 100) * left.width : NaN, width: left.width };
-  });
-  ok(mid.moving > 1 && mid.moving < mid.width / 3 * 2 - 1 && Math.abs(mid.moving - mid.clip) < 1,
-    `halfway through a switch the plate and the dark label are in the same place (${mid.moving.toFixed(1)} vs ${mid.clip.toFixed(1)})`);
+  const aligned = await page.waitForFunction(() => [...document.querySelectorAll('[role="tablist"]')].every(list => {
+    const selected = list.querySelector('[aria-selected="true"]').getBoundingClientRect();
+    const indicator = list.querySelector('[data-slot="tab-indicator"]').getBoundingClientRect();
+    return indicator.width > 0 && Math.abs(indicator.left - selected.left) < 1 && Math.abs(indicator.width - selected.width) < 1;
+  }), undefined, { timeout: 2000 }).then(() => true, () => false);
+  ok(aligned, "the coss indicators align with the active tab on each panel");
   await page.context().close();
 }
 
@@ -248,7 +245,7 @@ async function comment(page, n, text) {
   ok(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")) === "展开左栏", "and keeps focus on the toggle");
 
   await page.getByRole("button", { name: "版式" }).click();
-  ok(await page.locator('.panel.left [role="tab"][data-state="active"]').innerText() === "版式", "a dock icon opens its own tab");
+  ok(await page.locator('.panel.left [role="tab"][aria-selected="true"]').innerText() === "版式", "a dock icon opens its own tab");
   ok(await page.evaluate(() => document.activeElement?.textContent) === "版式", "and hands focus to it");
 
   await page.getByRole("tab", { name: "内容", exact: true }).click();
@@ -257,7 +254,7 @@ async function comment(page, n, text) {
   ok(await page.locator(".panel.left.docked").count() === 1, "⌘\\ folds the panel from inside a field");
   await page.waitForTimeout(400);
   ok(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")) === "展开左栏"
-    && await page.locator("[data-radix-popper-content-wrapper]").count() === 0, "focus goes to the toggle without opening its tooltip");
+    && await page.locator("[data-slot=tooltip-positioner]").count() === 0, "focus goes to the toggle without opening its tooltip");
 
   await reload(page);
   await page.locator(".page-live").waitFor();
@@ -277,9 +274,9 @@ async function comment(page, n, text) {
   ok(same === docked && await zoom() === same, `and stays even when it matches the layout's own (${same})`);
 
   await page.getByRole("button", { name: "放大" }).hover();
-  await page.locator("[data-radix-popper-content-wrapper]").waitFor();
+  await page.locator("[data-slot=tooltip-positioner]").waitFor();
   await page.emulateMedia({ media: "print" });
-  ok(await page.locator("[data-radix-popper-content-wrapper]").evaluate((el) => getComputedStyle(el).display) === "none", "an open tooltip never prints");
+  ok(await page.locator("[data-slot=tooltip-positioner]").evaluate((el) => el.getClientRects().length) === 0, "an open tooltip never prints");
   await page.context().close();
 }
 
@@ -287,15 +284,8 @@ async function comment(page, n, text) {
   const page = await open({ key: false });
   const email = page.getByLabel("邮箱");
   ok(await email.evaluate((el) => el.value.length > 15 && el.scrollWidth <= el.clientWidth), "a full email address shows whole in its field");
-  const second = await page.locator(".empty.guide li").first().evaluate((li) => {
-    const text = [...li.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
-    const range = document.createRange();
-    const top = (i) => { range.setStart(text, i); range.setEnd(text, i + 1); return range.getBoundingClientRect().top; };
-    const first = top(0);
-    for (let i = 1; i < text.length; i++) if (top(i) > first + 4) return text.textContent.slice(i);
-    return "";
-  });
-  ok(second.startsWith("或"), `the first guide step wraps at its comma (second line: ${second})`);
+  const steps = page.locator(".panel.right [data-slot=empty] li");
+  ok(await steps.count() === 3 && await steps.evaluateAll(items => items.every(item => item.offsetHeight > 0 && item.scrollWidth <= item.clientWidth)), "all three guide steps fit in the comments panel");
   await page.context().close();
 }
 
@@ -436,7 +426,8 @@ async function comment(page, n, text) {
     const { height } = el.style;
     const shown = el.offsetHeight;
     el.style.height = "auto";
-    const needed = el.scrollHeight + 2;
+    const style = getComputedStyle(el);
+    const needed = el.scrollHeight + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
     el.style.height = height;
     return shown - needed;
   }));
@@ -447,7 +438,7 @@ async function comment(page, n, text) {
 {
   const page = await open({ key: false });
   await page.getByRole("tab", { name: /已解决/ }).click();
-  const hint = (await page.locator(".panel.right .empty .hint").allInnerTexts()).join("");
+  const hint = (await page.locator("[data-slot=empty-description]").allInnerTexts()).join("");
   ok(hint.startsWith("接受或拒绝方案后"), `the 已解决 tab says how a comment gets there (${hint || "nothing"})`);
 
   const saved = () => stored(page, "doc").then(d => d.resume);
@@ -465,7 +456,7 @@ async function comment(page, n, text) {
   await unfold(tools);
   const repeats = await entry(school).locator("input").evaluateAll((els, title) => els.filter((el) => el.value === title).length, school.title);
   ok(repeats === 1, `an open entry's name is not repeated as a field (${repeats} boxes hold it)`);
-  const fields = async (it) => [await entry(it).locator(".entry-title").getAttribute("aria-label"), ...await entry(it).locator(".field > span").allInnerTexts()];
+  const fields = async (it) => [await entry(it).locator(".entry-title").getAttribute("aria-label"), ...await entry(it).locator(".field > span:not([data-slot])").allInnerTexts()];
   const named = [await fields(school), await fields(tools)];
   ok(JSON.stringify(named) === JSON.stringify([["学校名称", "专业", "时间"], ["技能类别"]]), `each kind of entry names its own fields (${named.join(" / ")})`);
   const folded = (await entry(language).locator(".entry-sub").allInnerTexts()).join("");
@@ -519,36 +510,35 @@ async function comment(page, n, text) {
   const button = card.getByRole("button", { name: "标记为已解决" });
   await card.hover();
   const b = await button.boundingBox();
-  // Radix ignores a trigger until the pointer has moved across it, so move the way a real mouse does.
+  // Move into the trigger from outside the card.
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
   await page.mouse.move(b.x + b.width / 2 + 1, b.y + b.height / 2, { steps: 2 });
-  const tip = page.locator("[data-radix-popper-content-wrapper] > *", { hasText: "标记为已解决" });
+  const tip = page.locator("[data-slot=tooltip-popup]", { hasText: "标记为已解决" });
   await tip.waitFor();
   await tip.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-  const [shift, clear, aim] = await tip.evaluate((el, b) => {
-    const t = el.getBoundingClientRect();
-    const arrow = el.querySelector("svg")?.getBoundingClientRect();
-    const middle = b.x + b.width / 2;
-    return [middle - (t.left + t.width / 2), innerWidth - t.right, arrow ? arrow.left + arrow.width / 2 - middle : NaN];
-  }, b);
-  ok(shift > 4 && clear >= 7.5, `a tooltip pushed off the window's edge keeps 8px clear of it (${clear.toFixed(1)}px, moved ${shift.toFixed(1)}px)`);
-  ok(Math.abs(aim) <= 1, `and its arrow still points at its button (${aim.toFixed(1)}px off)`);
-  const [bubble, arrow, ink, weight] = await tip.evaluate((el) => {
-    const s = getComputedStyle(el);
-    return [s.backgroundColor, getComputedStyle(el.querySelector("svg")).fill, s.color, +s.fontWeight];
+  const rect = await tip.boundingBox();
+  ok(rect.x >= 0 && rect.x + rect.width <= page.viewportSize().width && rect.x < b.x + b.width && rect.x + rect.width > b.x, "the coss tooltip stays on screen and near its trigger");
+  const contrast = await tip.evaluate(el => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    const luminance = color => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3)
+        .map(c => c / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+        .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+    };
+    const style = getComputedStyle(el), a = luminance(style.color), b = luminance(style.backgroundColor);
+    return (Math.max(a,b) + .05) / (Math.min(a,b) + .05);
   });
-  ok(arrow === bubble, `a tooltip's arrow is the color of its bubble (${arrow} on ${bubble})`);
-  const lum = (c) => rgba(c).slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, k) => a + v * [0.2126, 0.7152, 0.0722][k], 0);
-  const ratio = (Math.max(lum(ink), lum(bubble)) + 0.05) / (Math.min(lum(ink), lum(bubble)) + 0.05);
-  ok(weight >= 500 && ratio >= 7, `a tooltip's text is medium weight and reads at 7:1 or better (w${weight}, ${ratio.toFixed(1)}:1)`);
+  ok(contrast >= 7, "the tooltip text has at least 7:1 contrast");
   const [hover, row, panel] = await button.evaluate((el) => [el, el.closest(".thread"), el.closest(".panel")].map((x) => getComputedStyle(x).backgroundColor));
   const [r, g, bl, a] = rgba(hover);
   // The row's wash is translucent, so what's under the button is that wash laid over the panel.
   const [wr, wg, wb, wa] = rgba(row);
   const under = rgba(panel).slice(0, 3).map((c, k) => [wr, wg, wb][k] * wa + c * (1 - wa));
   const shown = [r, g, bl].map((c, k) => c * a + under[k] * (1 - a));
-  const contrast = Math.max(...shown.map((c, k) => Math.abs(c - under[k])));
-  ok(contrast >= 6, `a quiet button shows its hover even over a hovered row (${hover} over ${row})`);
+  const hoverDifference = Math.max(...shown.map((c, k) => Math.abs(c - under[k])));
+  ok(hoverDifference >= 6, `a quiet button shows its hover even over a hovered row (${hover} over ${row})`);
   await page.context().close();
 }
 
@@ -560,19 +550,19 @@ async function comment(page, n, text) {
   const entries = await px(form.locator(".entry-name, .entry-title"));
   ok(titles.length && entries.length && Math.min(...titles) > Math.max(...entries), `a section title is larger than the entries under it (${Math.min(...titles)}px over ${Math.max(...entries)}px)`);
   const lum = (c) => rgba(c).slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, k) => a + v * [0.2126, 0.7152, 0.0722][k], 0);
-  const [heading, label] = await form.locator(".basics-group:has(h4)").first().evaluate((g) => [getComputedStyle(g.querySelector("h4")).color, getComputedStyle(g.querySelector(".field > span")).color]);
+  const [heading, label] = await form.locator(".basics-group:has(h4)").first().evaluate((g) => [getComputedStyle(g.querySelector("h4")).color, getComputedStyle(g.querySelector(".field > span:not([data-slot])")).color]);
   ok((lum(label) + 0.05) / (lum(heading) + 0.05) >= 2, `a subgroup heading stands apart from its field labels (${heading} over ${label})`);
 
   const { basics } = await stored(page, "doc").then(d => d.resume);
   const toggles = form.locator(".basics-toggle");
-  const labels = await form.locator("[data-form=basics] .field > span").allInnerTexts();
+  const labels = await form.locator("[data-form=basics] .field > span:not([data-slot])").allInnerTexts();
   const sums = await form.locator(".basics-sum").allInnerTexts();
   const expected = [[basics.gender, basics.birth, basics.ethnicity, basics.hometown, basics.politics, basics.marital], [basics.years, basics.salary, basics.availability]]
     .map((vs) => vs.map((v) => v.trim()).filter(Boolean).join(" · "));
   ok(await toggles.count() === 2 && !labels.includes("民族") && !labels.includes("期望薪资") && JSON.stringify(sums) === JSON.stringify(expected),
     `the optional groups start folded, each showing what it holds (${sums.join(" / ")})`);
   await toggles.first().click();
-  const opened = await form.locator("[data-form=basics] .field > span").allInnerTexts();
+  const opened = await form.locator("[data-form=basics] .field > span:not([data-slot])").allInnerTexts();
   ok(opened.includes("民族") && await toggles.first().getAttribute("aria-expanded") === "true" && !opened.includes("期望薪资"), "unfolding one opens its fields and leaves the other folded");
   await page.context().close();
 }

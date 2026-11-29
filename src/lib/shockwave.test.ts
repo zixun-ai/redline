@@ -97,3 +97,17 @@ describe("the shockwave", () => {
     expect(start + grow - 1.5 * RING_W).toBeGreaterThan(far);
   });
 });
+
+it("reads the browser's sRGB bytes for a CSS color and falls back without 2D canvas", async () => {
+  const { srgb } = await import("./shockwave");
+  const { vi } = await import("vitest");
+  const ctx = { fillStyle: "", fillRect: vi.fn(), getImageData: () => ({ data: new Uint8ClampedArray([255, 128, 0, 255]) }) };
+  const getContext = vi.fn().mockReturnValueOnce(ctx).mockReturnValue(null);
+  vi.stubGlobal("document", { createElement: () => ({ getContext }) });
+  vi.stubGlobal("CSS", { supports: () => true });
+  try {
+    expect(srgb("oklch(70% .2 50)", [])).toEqual([1, 128 / 255, 0]);
+    expect(ctx.fillStyle).toBe("oklch(70% .2 50)");
+    expect(srgb("red", [1, 0, 0])).toEqual([1, 0, 0]);
+  } finally { vi.unstubAllGlobals(); }
+});

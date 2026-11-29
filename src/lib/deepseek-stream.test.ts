@@ -234,3 +234,16 @@ describe("resume audit and matching summaries", () => {
     expect(resuming(dialogs(saved, { type: "resumed" }), "audit")).toBe(false);
   });
 });
+
+it("accepts a final unterminated DONE line and a complete JSON fence", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => streaming(event('```json\n{"ok":true}\n```') + "data: [DONE]").response));
+  await expect(chatJson("fake-key", [], 100)).resolves.toEqual({ ok: true });
+});
+
+it("accepts an audit conclusion without suggestions only in audit mode", () => {
+  const resume = sampleDoc().resume;
+  const raw = { summary: "无需修改", edits: [], missing: [], matched: [] };
+  expect(parseTailor(raw, resume, true)).toEqual(raw);
+  expect(() => parseTailor(raw, resume)).toThrow();
+  expect(() => parseTailor({ ...raw, summary: " " }, resume, true)).toThrow();
+});

@@ -3,7 +3,8 @@
   "style": "new-york",
   "rsc": false,
   "tsx": true,
-  "tailwind": { "css": "src/ui.css", "baseColor": "stone", "cssVariables": true, "prefix": "" },
+  "tailwind": { "css": "src/ui.css", "baseColor": "neutral", "cssVariables": true, "prefix": "" },
+  "registries": { "@coss": "https://coss.com/ui/r/{name}.json" },
   "iconLibrary": "lucide",
   "aliases": { "components": "@/components", "utils": "@/lib/utils", "ui": "@/components/ui", "lib": "@/lib", "hooks": "@/hooks" }
 }

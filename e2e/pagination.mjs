@@ -47,6 +47,10 @@ async function checkPdf(page, id, doc) {
   const info = execFileSync("pdfinfo", ["-"], { input: pdf }).toString();
   const pages = Number(info.match(/Pages:\s+(\d+)/)[1]);
   const text = execFileSync("pdftotext", ["-layout", "-", "-"], { input: pdf }).toString();
+  if (doc.design.template === "sidebar-right") {
+    const raw = execFileSync("pdftotext", ["-raw", "-", "-"], { input: pdf }).toString().trimStart();
+    assert.ok(raw.startsWith(doc.resume.basics.name), `${id}: the name must lead the PDF reading order`);
+  }
   writeFileSync(`${out}/${id}.txt`, text);
   assert.equal(measured, pages, `${id}: measured fragments must match actual printed pages`);
   const pageTexts = text.split("\f");

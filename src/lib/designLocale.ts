@@ -5,7 +5,7 @@ export const ENGLISH_TEMPLATES: Record<TemplateId, { name: string; note: string 
   shujuan: { name: "Bookish", note: "Centered layout in Chinese serif" },
   fenlan: { name: "Sidebar", note: "Skills and education in a left sidebar" },
   ats: { name: "Plain Text", note: "Easy-to-read text in a single column" },
-  compact: { name: "Compact", note: "Less spacing for longer résumés" },
+  compact: { name: "Compact", note: "Less spacing for longer resumes" },
   classic: { name: "Classic", note: "Serif type and centered double rules" },
   executive: { name: "Executive", note: "Wide heading and clear section hierarchy" },
   formal: { name: "Formal", note: "Spacious layout in Chinese serif" },

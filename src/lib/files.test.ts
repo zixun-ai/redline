@@ -110,7 +110,7 @@ it.each(["success", "large", "no-canvas", "encode-error"])("closes the decoded p
   vi.stubGlobal("createImageBitmap", vi.fn(async () => bitmap));
   const canvas = {
     width: 0, height: 0,
-    getContext: () => outcome === "no-canvas" ? null : { drawImage: vi.fn() },
+    getContext: () => outcome === "no-canvas" ? null : { fillRect: vi.fn(), drawImage: vi.fn() },
     toDataURL: vi.fn(() => { if (outcome === "encode-error") throw new Error("Out of memory"); return "data:image/jpeg;base64,small"; }),
   };
   vi.stubGlobal("document", { createElement: () => canvas });
@@ -144,10 +144,37 @@ it("uses centered defaults and clamps unsupported zoom inputs", () => {
 
 it("encodes the selected source crop rather than recropping the center", async () => {
   const bitmap = { width: 1200, height: 700, close: vi.fn() };
+  const fillRect = vi.fn();
   const drawImage = vi.fn();
   vi.stubGlobal("createImageBitmap", vi.fn(async () => bitmap));
-  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ drawImage }), toDataURL: () => "data:image/jpeg;base64,cropped" }) });
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ fillRect, drawImage }), toDataURL: () => "data:image/jpeg;base64,cropped" }) });
   await photoDataUrl(new File(["image"], "photo.jpg"), { x: 1, y: 1, zoom: 2 });
+  expect(fillRect).toHaveBeenCalledWith(0, 0, 300, 420);
   expect(drawImage).toHaveBeenCalledWith(bitmap, 950, 350, 250, 350, 0, 0, 300, 420);
   expect(bitmap.close).toHaveBeenCalledOnce();
+});
+
+it("keeps the download URL alive after the click", async () => {
+  vi.useFakeTimers();
+  try {
+    const { download } = await import("./files");
+    const anchor = { href: "", click: vi.fn() };
+    vi.stubGlobal("document", { createElement: () => anchor });
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
+    download("resume.txt", "resume", "text/plain");
+    expect(anchor.click).toHaveBeenCalledOnce();
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(revoke).toHaveBeenCalledWith(anchor.href);
+  } finally { vi.useRealTimers(); }
+});
+
+it("reads a narrow right sidebar after the full main column", async () => {
+  const items = [
+    ["main top", 10, 100, 280], ["side top", 345, 100, 50],
+    ["main bottom", 10, 50, 280], ["side bottom", 345, 50, 50],
+  ].map(([str, x, y, width]) => ({ str, transform: [1, 0, 0, 1, x, y], width }));
+  const page = { getTextContent: async () => ({ items }) };
+  vi.mocked(getDocument).mockReturnValue({ promise: Promise.resolve({ numPages: 1, getPage: async () => page }), destroy: vi.fn() } as unknown as ReturnType<typeof getDocument>);
+  expect(await fileToText(new File(["pdf"], "resume.pdf"))).toBe("main top\nmain bottom\nside top\nside bottom");
 });

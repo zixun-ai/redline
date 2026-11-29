@@ -1,26 +1,27 @@
-/**
- * Which dialog is open, as one value. The key dialog can be a detour from import or either review: closing it goes back
- * there, and saving a key goes back and, if the user was on their way to run that step, runs it.
- *
- *   closed ──open──▶ import | tailor | audit | block | key
- *   import | tailor | audit ──needKey──▶ key (back: that step, run)
- *   key ──keySaved──▶ back.to (resume when back.run and a key was saved) | closed
- *   key ──keyClosed──▶ back.to | closed
- *   import | tailor | audit (resume) ──resumed──▶ the same, not resuming
- *   any ──close──▶ closed
- */
+import type { Message } from "./types";
+
+export type PendingAction =
+  | { kind: "comment"; targetId: string; text: string; quote?: string; quoteRange?: Message["quoteRange"] }
+  | { kind: "reply"; threadId: string; text: string }
+  | { kind: "retry"; threadId: string; messageId: string };
 
 export type Step = "import" | "tailor" | "audit";
 
+type KeyDialog = { open: "key" } & (
+  | { back: null; pending?: PendingAction }
+  | { back: { to: Step; run: boolean }; pending?: never }
+);
+
 export type Dialogs =
-  | { open: null }
+  | { open: null; pending?: PendingAction }
   | { open: Step; resume: boolean }
   | { open: "block" }
-  | { open: "key"; back: { to: Step; run: boolean } | null };
+  | KeyDialog;
 
 export type DialogEvent =
   | { type: "open"; name: Step | "block" | "key" }
   | { type: "needKey"; from: Step }
+  | { type: "actionNeedsKey"; action: PendingAction }
   | { type: "keySaved"; key: string }
   | { type: "keyClosed" }
   | { type: "resumed" }
@@ -33,23 +34,25 @@ const isStep = (open: Dialogs["open"]): open is Step => open === "import" || ope
 export function dialogs(s: Dialogs, e: DialogEvent): Dialogs {
   switch (e.type) {
     case "open":
-      // A key asked for from inside a step (a request failing on a bad key) still comes back to that step.
       if (e.name === "key") return { open: "key", back: isStep(s.open) ? { to: s.open, run: false } : null };
       return e.name === "block" ? { open: "block" } : { open: e.name, resume: false };
     case "needKey":
       return { open: "key", back: { to: e.from, run: true } };
+    case "actionNeedsKey":
+      return { open: "key", back: null, pending: e.action };
     case "keySaved":
       if (s.open !== "key") return s;
+      if (s.pending && e.key.trim()) return { open: null, pending: s.pending };
       return s.back ? { open: s.back.to, resume: s.back.run && !!e.key } : CLOSED;
     case "keyClosed":
       if (s.open !== "key") return s;
       return s.back ? { open: s.back.to, resume: false } : CLOSED;
     case "resumed":
+      if (s.open === null) return CLOSED;
       return isStep(s.open) ? { open: s.open, resume: false } : s;
     case "close":
       return CLOSED;
   }
 }
 
-/** Whether the step that's open should run as it opens, carrying on from the key detour. */
 export const resuming = (s: Dialogs, step: Step) => s.open === step && s.resume;

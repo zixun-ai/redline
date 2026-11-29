@@ -1,6 +1,10 @@
 import { isDoc, isThreads, isVersions, isJob, revertStyle, styleStale, sameNodeStyle } from "./lib/storage";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
+import { Alert, AlertDescription } from "./components/ui/alert";
+import { Badge } from "./components/ui/badge";
+import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "./components/ui/toolbar";
+import { NoticeToast } from "./components/ui/notice-toast";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/lib/language";
 import { localizeError } from "@/lib/errorLocale";
@@ -10,7 +14,7 @@ import type { Design, Doc, JobTarget, Message, NodeStyle, Payload, Proposal, Res
 import { applyManualPayload, applyPayload, findNode, flatten, getPayload, targetFacts, quoteOnlyEdit, setNodeStyle, subtitleId, uid } from "./lib/nodes";
 import { exportIssues, unsupportedClaims } from "./lib/check";
 import { CLOSED, dialogs, resuming } from "./lib/dialogs";
-import { canMove, hasPending, safeJobProposals } from "./lib/threads";
+import { activeQuote, canMove, hasPending, safeJobProposals } from "./lib/threads";
 import { AI_DEFAULTS, AiError, askForEdit, validateAiSettings, type AiSettings, type TailorResult } from "./lib/deepseek";
 import { download, MAX_FILE_BYTES } from "./lib/files";
 import type { EditorState, EditorStore } from "./lib/persistence";
@@ -34,6 +38,11 @@ type Notice = { id: string; text: string; undo?: () => void };
 const HISTORY_LIMIT = 80;
 /** Widths the user dragged a panel to. A side that was never dragged follows the window. */
 type Widths = { left?: number; right?: number };
+export function validWidths(value: unknown): value is Widths {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.entries(value).every(([side, n]) => typeof n === "number" && Number.isFinite(n) &&
+    (side === "left" ? n >= 248 && n <= 440 : side === "right" && n >= 280 && n <= 480));
+}
 /** Both side panels plus the canvas gutters. A collapsed left panel keeps only its 48px dock. The panels narrow with
  * a narrow window, as .workspace's clamp()s in styles.css say, so the page keeps more of it. */
 const clampWidth = (min: number, share: number, max: number) => Math.min(max, Math.max(min, share * window.innerWidth));
@@ -100,11 +109,12 @@ export function App({ store }: { store: EditorStore }) {
       const raw = localStorage.getItem(CONNECTION_KEY);
       if (raw) {
         const value = JSON.parse(raw);
-        return { settings: validateAiSettings(value.settings), key: typeof value.key === "string" ? value.key : "" };
+        return { migrate: false, settings: validateAiSettings(value.settings), key: typeof value.key === "string" ? value.key : "" };
       }
-      return { settings: AI_DEFAULTS, key: localStorage.getItem(API_KEY) ?? "" };
+      return { migrate: true, settings: AI_DEFAULTS, key: localStorage.getItem(API_KEY) ?? "" };
     } catch { return { settings: AI_DEFAULTS, key: "" }; }
   });
+  const connectionChanged = useRef(false);
   const [apiKey, setApiKey] = useState(connection.key);
   const [rememberKey, setRememberKey] = useState(() => !!apiKey);
   const [aiSettings, setAiSettings] = useState<AiSettings>(connection.settings);
@@ -123,6 +133,7 @@ export function App({ store }: { store: EditorStore }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   /** The threads DeepSeek is answering: always the keys of `requests`, kept as state so the page re-renders. */
+  const [progress, setProgress] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [preview, setPreview] = useState<Proposal | null>(null);
   const [overflow, setOverflow] = useState(0);
@@ -130,7 +141,7 @@ export function App({ store }: { store: EditorStore }) {
   const [leftOpen, setLeftOpen] = useState(() => {
     try { return localStorage.getItem(LEFT_KEY) !== "closed"; } catch { return true; }
   });
-  const [widths, setWidths] = useState<Widths>(() => load(WIDTHS_KEY, () => ({}), (v): v is Widths => !!v && typeof v === "object"));
+  const [widths, setWidths] = useState<Widths>(() => load(WIDTHS_KEY, () => ({}), validWidths));
   const setWidth = (side: keyof Widths) => (px: number | null) => setWidths(({ [side]: _, ...rest }) => (px === null ? rest : { ...rest, [side]: px }));
   // The window's width feeds the panels' defaults, so they're read again when it changes.
   const panelWidths = useSyncExternalStore(onResize, () => `${leftWidth(widths)} ${rightWidth(widths)}`).split(" ").map(Number);
@@ -158,7 +169,7 @@ export function App({ store }: { store: EditorStore }) {
   /** Squeezing the page onto one: running steps the design down until it fits, failed means it ran out of steps. */
   const [fit, setFit] = useState<"idle" | "running" | "failed">("idle");
   const fitBefore = useRef<Design | null>(null);
-  const [storageFailed, setStorageFailed] = useState(store.failed);
+  const [storageFailed, setStorageFailed] = useState(!store.temporary && store.failed);
   const [savedState, setSavedState] = useState<EditorState>(store.state);
   const saving = savedState.doc !== doc || savedState.threads !== threads || savedState.versions !== versions || savedState.job !== job;
   const temporaryChanges = store.temporary && (store.state.doc !== doc || store.state.threads !== threads || store.state.versions !== versions || store.state.job !== job);
@@ -206,6 +217,7 @@ export function App({ store }: { store: EditorStore }) {
   }, []);
 
   useEffect(() => {
+    if (store.temporary) return;
     let current = true;
     const state = { doc, threads, versions, job };
     void store.save(state).then(() => {
@@ -214,6 +226,7 @@ export function App({ store }: { store: EditorStore }) {
     return () => { current = false; };
   }, [doc, threads, versions, job, store]);
   useEffect(() => {
+    if (!connectionChanged.current && !(connection.migrate && connection.key)) return;
     const saved = save(CONNECTION_KEY, JSON.stringify({ settings: aiSettings, key: rememberKey ? apiKey : "" }));
     // Keep credentials and their destination in one write; migrate only after it succeeds.
     setKeySaveFailed(!saved || !save(API_KEY, ""));
@@ -254,7 +267,17 @@ export function App({ store }: { store: EditorStore }) {
   useEffect(() => {
     if (fit !== "running") return;
     const timer = setTimeout(() => {
-      if (pageCount <= 1) { setFit("idle"); return; }
+      if (pageCount <= 1) {
+        const design = fitBefore.current;
+        if (design && JSON.stringify(design) !== JSON.stringify(docRef.current.design)) {
+          const before = { ...snapshot(), doc: { ...docRef.current, design } };
+          setPast((p) => [...p.slice(-HISTORY_LIMIT + 1), before]);
+          setFuture([]);
+          coalesce.current = { key: "", at: 0 };
+        }
+        setFit("idle");
+        return;
+      }
       const next = nextCompactDesign(docRef.current.design);
       if (next) setDoc({ ...docRef.current, design: next });
       else {
@@ -318,10 +341,13 @@ export function App({ store }: { store: EditorStore }) {
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement).matches?.("input,textarea");
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !typing) {
+      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "p") { e.preventDefault(); exportPdf(); return; }
+      const typing = (e.target as HTMLElement).closest?.("input,textarea,select") || (e.target as HTMLElement).isContentEditable;
+      const redoY = e.ctrlKey && e.key.toLowerCase() === "y";
+      if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === "z" || redoY) && !typing) {
         e.preventDefault();
-        if (e.shiftKey) redo();
+        if (e.shiftKey || redoY) redo();
         else undo();
       }
       if (e.key === "Escape" && !typing) setSelectedId(null);
@@ -352,7 +378,9 @@ export function App({ store }: { store: EditorStore }) {
     syncBusy();
     const sent = docRef.current;
     try {
-      const result = await askForEdit(apiKey, sent, thread, signal, aiSettings);
+      const result = await askForEdit(apiKey, sent, thread, signal, aiSettings, (count) => {
+        if (!signal.aborted) setProgress((previous) => ({ ...previous, [threadId]: count }));
+      });
       if (signal.aborted) return;
       if (result.action === "ask") {
         appendMessage(threadId, aiMessage(result.reply, { options: result.options }));
@@ -372,7 +400,7 @@ export function App({ store }: { store: EditorStore }) {
         const node = findNode(sent.resume, thread.targetId);
         const before = getPayload(sent.resume, thread.targetId);
         if (!node || !before) throw new AiError("这个组件已经被删除了。");
-        const quoted = [...thread.messages].reverse().find((m) => m.role === "user");
+        const quoted = activeQuote(thread.messages);
         if (quoted?.quote && !quoteOnlyEdit(before, result.after, quoted.quote, quoted.quoteRange)) {
           throw new AiError("AI 改动超出了选中的文字，这次结果没有采用，请重试。");
         }
@@ -395,14 +423,17 @@ export function App({ store }: { store: EditorStore }) {
       appendMessage(threadId, aiMessage(signal.aborted ? t("已取消，可重试。", "Canceled. You can retry.") : e instanceof AiError ? localizeError(e.message, english) : t("出错了，请重试。", "Something went wrong. Please retry."), { failed: true }));
       if (e instanceof AiError && e.needsKey) setDialog("key");
     } finally {
-      if (requests.current.get(threadId) === request) requests.current.delete(threadId);
+      if (requests.current.get(threadId) === request) {
+        requests.current.delete(threadId);
+        setProgress((previous) => { const next = { ...previous }; delete next[threadId]; return next; });
+      }
       syncBusy();
     }
   };
 
   /** Returns false when the comment wasn't sent, so the composer keeps the draft. */
   const comment = (targetId: string, text: string, quote?: string, quoteRange?: Message["quoteRange"]): boolean => {
-    if (!apiKey) { setDialog("key"); return false; }
+    if (!apiKey) { send({ type: "actionNeedsKey", action: { kind: "comment", targetId, text, quote, quoteRange } }); return false; }
     const message: Message = { id: uid("m"), role: "user", text, at: Date.now(), quote, quoteRange };
     let thread = threadsRef.current.find((t) => t.targetId === targetId && !t.resolved && !t.jobId);
     if (thread) {
@@ -425,7 +456,7 @@ export function App({ store }: { store: EditorStore }) {
   };
 
   const reply = (threadId: string, text: string): boolean => {
-    if (!apiKey) { setDialog("key"); return false; }
+    if (!apiKey) { send({ type: "actionNeedsKey", action: { kind: "reply", threadId, text } }); return false; }
     if (requests.current.has(threadId)) return false;
     appendMessage(threadId, { id: uid("m"), role: "user", text, at: Date.now() });
     reopen(threadId);
@@ -434,11 +465,25 @@ export function App({ store }: { store: EditorStore }) {
   };
 
   const retry = (threadId: string, messageId: string) => {
-    if (!apiKey) { setDialog("key"); return; }
+    if (!apiKey) { send({ type: "actionNeedsKey", action: { kind: "retry", threadId, messageId } }); return; }
     setThreads((ts) => ts.map((t) =>
       t.id === threadId ? { ...t, resolved: false, messages: t.messages.filter((m) => m.id !== messageId) } : t));
     void runAi(threadId);
   };
+
+  useEffect(() => {
+    if (flow.open !== null || !flow.pending || !apiKey) return;
+    const action = flow.pending;
+    send({ type: "resumed" });
+    if (action.kind === "comment") {
+      if (findNode(docRef.current.resume, action.targetId)) comment(action.targetId, action.text, action.quote, action.quoteRange);
+      return;
+    }
+    const thread = threadsRef.current.find(t => t.id === action.threadId);
+    if (!thread || !findNode(docRef.current.resume, thread.targetId)) return;
+    if (action.kind === "reply") reply(thread.id, action.text);
+    else if (thread.messages.some(m => m.id === action.messageId)) retry(thread.id, action.messageId);
+  }, [flow, apiKey]);
 
   const messageOf = (threadId: string, messageId: string) =>
     threadsRef.current.find((t) => t.id === threadId)?.messages.find((m) => m.id === messageId);
@@ -473,7 +518,11 @@ export function App({ store }: { store: EditorStore }) {
 
   const reject = (threadId: string, messageId: string) => {
     if (!canMove(messageOf(threadId, messageId)?.proposal, "reject")) return;
+    const before = snapshot();
     setPreview(null);
+    setPast((p) => [...p.slice(-HISTORY_LIMIT + 1), before]);
+    setFuture([]);
+    coalesce.current = { key: "", at: 0 };
     setStatus(threadId, messageId, "rejected");
     setHeld(threadId);
   };
@@ -649,13 +698,31 @@ export function App({ store }: { store: EditorStore }) {
       `${label ?? "Some content"} exceeds the available width. Shorten the text or adjust the layout.`,
     ) });
   }
+  const printTitle = `${doc.resume.basics.name || t("简历", "Resume")}-${t("简历", "Resume")}`;
+  const originalTitle = useRef<string | null>(null);
+  const beforePrint = useCallback(() => {
+    originalTitle.current ??= document.title;
+    document.title = printTitle;
+  }, [printTitle]);
+  const afterPrint = useCallback(() => {
+    if (originalTitle.current !== null) document.title = originalTitle.current;
+    originalTitle.current = null;
+  }, []);
+  useEffect(() => {
+    window.addEventListener("beforeprint", beforePrint);
+    window.addEventListener("afterprint", afterPrint);
+    return () => {
+      window.removeEventListener("beforeprint", beforePrint);
+      window.removeEventListener("afterprint", afterPrint);
+      afterPrint();
+    };
+  }, [beforePrint, afterPrint]);
+  const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
   const exportPdf = () => {
     const left = exportBlocks;
     if (left.length) { setDialog("block"); return; }
-    const title = document.title;
-    document.title = `${doc.resume.basics.name || t("简历", "Resume")}-${t("简历", "Resume")}`;
-    window.print();
-    document.title = title;
+    beforePrint();
+    try { window.print(); } finally { afterPrint(); }
   };
 
   const importResume = (resume: Resume) => {
@@ -673,11 +740,22 @@ export function App({ store }: { store: EditorStore }) {
     setDialog(null);
   };
 
-  const changeResume = useCallback((resume: Resume, key: string) => commit({ ...docRef.current, resume }, key), []);
+  const changeResume = useCallback((resume: Resume, key: string) => {
+    const before = snapshot();
+    const removed = resume.sections.length < before.doc.resume.sections.length && before.doc.resume.sections.find((section) => !resume.sections.some((s) => s.id === section.id));
+    const next = { ...resume };
+    if (!key && next.nodeStyles) next.nodeStyles = Object.fromEntries(Object.entries(next.nodeStyles).filter(([id]) => findNode(resume, id)));
+    if (!key && next.sectionPlacement) next.sectionPlacement = Object.fromEntries(Object.entries(next.sectionPlacement).filter(([id]) => resume.sections.some((s) => s.id === id)));
+    commit({ ...before.doc, resume: next }, key);
+    if (removed) {
+      const name = removed.title.trim() || t("未命名模块", "Untitled section");
+      notify(t(`已删除「${name}」`, `Deleted “${name}”`), () => revertTo(before));
+    }
+  }, [t]);
   const changeDesign = useCallback((design: Design, key: string) => commit({ ...docRef.current, design }, key), []);
   const startFit = () => {
     fitBefore.current = docRef.current.design;
-    commit({ ...docRef.current, design: { ...docRef.current.design, pageLimit: 1 } }, "fit");
+    setDoc({ ...docRef.current, design: { ...docRef.current.design, pageLimit: 1 } });
     setFit("running");
   };
   const closeDialog = useCallback(() => send({ type: "close" }), []);
@@ -695,27 +773,31 @@ export function App({ store }: { store: EditorStore }) {
             ? <span className="save-state failed"><AlertTriangle size={13} />{t("未能保存", "Save failed")}</span>
             : <span className="save-state" title={t("内容只存在这个浏览器里，换设备或清理浏览器数据前请下载备份", "Data stays in this browser. Download a backup before switching devices or clearing browser data.")}><Check size={13} />{saving ? t("正在保存…", "Saving…") : t("已保存在本机", "Saved on this device")}</span>}
         </div>
-        <div className="tools">
-          <IconButton label={t("撤销", "Undo")} tip={t("撤销 (⌘Z)", "Undo (⌘Z)")} onClick={undo} disabled={!past.length}><Undo2 size={16} /></IconButton>
-          <IconButton label={t("重做", "Redo")} tip={t("重做 (⇧⌘Z)", "Redo (⇧⌘Z)")} onClick={redo} disabled={!future.length}><Redo2 size={16} /></IconButton>
-          <span className="sep" />
-          <IconButton label={t("缩小", "Zoom out")} onClick={() => setZoomBy(clampZoom(+(zoom - 0.1).toFixed(2)))}><Minus size={15} /></IconButton>
-          <button className="zoom" title={t("点击切换 100% 和适合宽度", "Switch between 100% and fit to width")} aria-label={t(`缩放 ${Math.round(zoom * 100)}%，点击切换 100% 和适合宽度`, `Zoom ${Math.round(zoom * 100)}%. Switch between 100% and fit to width.`)}
-            onClick={() => setZoomBy(Math.abs(zoom - 1) < 0.005 ? "fit" : 1)}>{Math.round(zoom * 100)}%</button>
-          <IconButton label={t("放大", "Zoom in")} onClick={() => setZoomBy(clampZoom(+(zoom + 0.1).toFixed(2)))}><Plus size={15} /></IconButton>
-          <span className="sep" />
+        <Toolbar className="tools gap-1" aria-label={t("编辑工具", "Editing tools")}>
+          <ToolbarGroup>
+            <ToolbarButton render={<IconButton label={t("撤销", "Undo")} tip={`${t("撤销", "Undo")} (${mac ? "⌘Z" : "Ctrl+Z"})`} />} disabled={!past.length} onClick={undo}><Undo2 size={16} /></ToolbarButton>
+            <ToolbarButton render={<IconButton label={t("重做", "Redo")} tip={`${t("重做", "Redo")} (${mac ? "⇧⌘Z" : "Ctrl+Y"})`} />} disabled={!future.length} onClick={redo}><Redo2 size={16} /></ToolbarButton>
+          </ToolbarGroup>
+          <ToolbarSeparator className="sep" />
+          <ToolbarGroup>
+            <ToolbarButton render={<IconButton label={t("缩小", "Zoom out")} onClick={() => setZoomBy(clampZoom(+(zoom - 0.1).toFixed(2)))} />}><Minus size={15} /></ToolbarButton>
+            <ToolbarButton render={<Button variant="ghost" size="sm" />} className="zoom" title={t("点击切换 100% 和适合宽度", "Switch between 100% and fit to width")} aria-label={t(`缩放 ${Math.round(zoom * 100)}%，点击切换 100% 和适合宽度`, `Zoom ${Math.round(zoom * 100)}%. Switch between 100% and fit to width.`)}
+            onClick={() => setZoomBy(Math.abs(zoom - 1) < 0.005 ? "fit" : 1)}>{Math.round(zoom * 100)}%</ToolbarButton>
+            <ToolbarButton render={<IconButton label={t("放大", "Zoom in")} onClick={() => setZoomBy(clampZoom(+(zoom + 0.1).toFixed(2)))} />}><Plus size={15} /></ToolbarButton>
+          </ToolbarGroup>
+          <ToolbarSeparator className="sep" />
           {overflow > 0
             ? (
               <>
-                <span className="fit over"><AlertTriangle size={14} />{fit === "failed" ? t("无法压到一页，已恢复原版式", "Could not fit on one page. Layout restored.") : t(`超出${doc.design.pageLimit === 1 ? "一" : doc.design.pageLimit}页约 ${overflow} 行`, `About ${overflow} ${overflow === 1 ? "line" : "lines"} over the page limit`)}</span>
-                {fit !== "failed" && <Button variant="outline" size="sm" className="ml-2" disabled={fit === "running"} onClick={startFit}>{t("压缩到一页", "Fit to one page")}</Button>}
+                <Badge variant="warning" className="fit over"><AlertTriangle size={14} />{fit === "failed" ? t("无法压到一页，已恢复原版式", "Could not fit on one page. Layout restored.") : t(`超出${doc.design.pageLimit === 1 ? "一" : doc.design.pageLimit}页约 ${overflow} 行`, `About ${overflow} ${overflow === 1 ? "line" : "lines"} over the page limit`)}</Badge>
+                {fit !== "failed" && <ToolbarButton render={<Button variant="outline" size="sm" />} className="ml-2" disabled={fit === "running"} onClick={startFit}>{t("压缩到一页", "Fit to one page")}</ToolbarButton>}
               </>
             )
-            : horizontalOverflow ? <span className="fit over"><AlertTriangle size={14} />{t("内容超出纸张宽度", "Content exceeds page width")}</span> : <>
-              <span className="fit" title={pageCount > 1 ? t("按连续画布估算；浏览器会避开段落分页，请在打印预览核对最终页数", "This count is an estimate. Check the final page count in print preview.") : undefined}><CheckCircle2 size={14} />{pageCount > 1 ? t(`预计 ${pageCount} 页`, `About ${pageCount} pages`) : t("刚好一页", "One page")}</span>
-              {pageCount > 1 && <Button variant="outline" size="sm" className="ml-2" disabled={fit === "running"} onClick={startFit}>{t("压缩到一页", "Fit to one page")}</Button>}
+            : horizontalOverflow ? <Badge variant="warning" className="fit over"><AlertTriangle size={14} />{t("内容超出纸张宽度", "Content exceeds page width")}</Badge> : <>
+              <Badge variant="success" className="fit" title={pageCount > 1 ? t("按连续画布估算；浏览器会避开段落分页，请在打印预览核对最终页数", "This count is an estimate. Check the final page count in print preview.") : undefined}><CheckCircle2 size={14} />{pageCount > 1 ? t(`预计 ${pageCount} 页`, `About ${pageCount} pages`) : t("刚好一页", "One page")}</Badge>
+              {pageCount > 1 && <ToolbarButton render={<Button variant="outline" size="sm" />} className="ml-2" disabled={fit === "running"} onClick={startFit}>{t("压缩到一页", "Fit to one page")}</ToolbarButton>}
             </>}
-        </div>
+        </Toolbar>
         <div className="actions-top">
           <Button variant="outline" onClick={toggle} title={t("切换到英文", "Switch to Chinese")}>
             <span lang={english ? "zh-CN" : "en"}>{t("English", "中文")}</span>
@@ -727,14 +809,14 @@ export function App({ store }: { store: EditorStore }) {
         <Button className="export-pdf" variant={apiKey ? "default" : "outline"} onClick={exportPdf}><FileDown size={14} />{t("导出 PDF", "Export PDF")}</Button>
       </header>
 
-      {Object.keys(store.recovery).length > 0 && <div className="recovery-notice chrome" role="status">{t("部分旧数据无法读取，已保留原件。", "Some old data could not be read. The original data is still available.")}<Button variant="ghost" onClick={() => download(t("Redline-恢复数据.json", "Redline-recovery-data.json"), JSON.stringify(store.recovery))}>{t("下载恢复数据", "Download recovery data")}</Button></div>}
-      {keySaveFailed && <p className="chrome" role="alert">{t("API Key 保存失败，请重新设置；本页仍可使用。", "Could not save the API key. You can still use this page. Enter the key again to save it.")}</p>}
+      {Object.keys(store.recovery).length > 0 && <Alert variant="warning" className="recovery-notice chrome" role="status"><AlertTriangle /><AlertDescription>{t("部分旧数据无法读取，已保留原件。", "Some old data could not be read. The original data is still available.")}</AlertDescription><Button variant="ghost" onClick={() => download(t("Redline-恢复数据.json", "Redline-recovery-data.json"), JSON.stringify(store.recovery))}>{t("下载恢复数据", "Download recovery data")}</Button></Alert>}
+      {keySaveFailed && <Alert variant="error" className="chrome"><AlertTriangle /><AlertDescription>{t("API Key 保存失败，请重新设置；本页仍可使用。", "Could not save the API key. You can still use this page. Enter the key again to save it.")}</AlertDescription></Alert>}
       <nav className="compact-nav chrome" aria-label={t("编辑区域", "Editing area")}>
-        <button aria-pressed={compactPanel === null} onClick={() => setCompactPanel(null)}>{t("简历", "Resume")}</button>
-        <button aria-pressed={compactPanel === "content"} onClick={() => { setCompactPanel("content"); openLeft(true); }}>{t("内容", "Content")}</button>
-        <button aria-pressed={compactPanel === "comments"} onClick={() => setCompactPanel("comments")}>{t("批注", "Comments")}</button>
+        <Button variant="ghost" size="sm" aria-pressed={compactPanel === null} onClick={() => setCompactPanel(null)}>{t("简历", "Resume")}</Button>
+        <Button variant="ghost" size="sm" aria-pressed={compactPanel === "content"} onClick={() => { setCompactPanel("content"); openLeft(true); }}>{t("内容", "Content")}</Button>
+        <Button variant="ghost" size="sm" aria-pressed={compactPanel === "comments"} onClick={() => setCompactPanel("comments")}>{t("批注", "Comments")}</Button>
       </nav>
-      <div data-panel={compactPanel ?? "canvas"} className={cn("workspace", !leftOpen && "left-closed", folding && "folding")}
+      <main data-panel={compactPanel ?? "canvas"} className={cn("workspace", !leftOpen && "left-closed", folding && "folding")}
         style={{ "--left-w": widths.left && `${widths.left}px`, "--right-w": widths.right && `${widths.right}px` } as CSSProperties}>
         <LeftPanel
           temporary={store.temporary}
@@ -784,7 +866,7 @@ export function App({ store }: { store: EditorStore }) {
           onNodeStyle={(id, patch) => commit({ ...docRef.current, resume: setNodeStyle(docRef.current.resume, id, patch) })}
           onOverflow={setOverflow}
         />
-        <CommentPanel
+        <CommentPanel service={new URL(aiSettings.baseUrl).hostname === "api.deepseek.com" ? "DeepSeek" : "AI"} progress={progress}
           doc={doc}
           threads={threads}
           activeId={activeThreadId}
@@ -814,16 +896,16 @@ export function App({ store }: { store: EditorStore }) {
           width={panelWidths[1]}
           onWidth={setWidth("right")}
         />
-      </div>
+      </main>
 
       {(shownNotice || storageFailed) && (
         // A new message replaces the old one with its own entrance, so it reads as new.
-        <div key={storageFailed ? "storage" : shownNotice?.id} className={cn("toast chrome", storageFailed && "bad", !notice && !storageFailed && "leaving")} role="status"
+        <NoticeToast key={storageFailed ? "storage" : shownNotice?.id} className={cn("toast chrome", storageFailed && "bad", !notice && !storageFailed && "leaving")} role="status"
           onPointerEnter={() => setHolds((h) => ({ ...h, pointer: notice }))} onPointerLeave={() => setHolds((h) => ({ ...h, pointer: null }))}
           onFocus={() => setHolds((h) => ({ ...h, focus: notice }))} onBlur={() => setHolds((h) => ({ ...h, focus: null }))}>
           <span>{storageFailed ? t("未能保存这次修改，已保留上次完整保存。请下载备份，或删除部分版本后重试。", "Could not save these changes. Your last saved copy is intact. Download a backup, or delete some versions and retry.") : shownNotice?.text}</span>
-          {!storageFailed && shownNotice?.undo && <button onClick={() => { shownNotice.undo?.(); setNotice(null); }}>{t("撤销", "Undo")}</button>}
-        </div>
+          {!storageFailed && shownNotice?.undo && <Button size="sm" variant="outline" onClick={() => { shownNotice.undo?.(); setNotice(null); }}>{t("撤销", "Undo")}</Button>}
+        </NoticeToast>
       )}
 
 
@@ -831,7 +913,7 @@ export function App({ store }: { store: EditorStore }) {
       {shownDialog === "key" && (
         <KeyDialog current={apiKey} remember={rememberKey} settings={aiSettings}
           onClose={() => send({ type: "keyClosed" })}
-          onSave={(key, remember, settings) => { cancelRequests(); setApiKey(key); setRememberKey(remember); setAiSettings(settings); send({ type: "keySaved", key }); }} />
+          onSave={(key, remember, settings) => { connectionChanged.current = true; cancelRequests(); setApiKey(key); setRememberKey(remember); setAiSettings(settings); send({ type: "keySaved", key }); }} />
       )}
       {shownDialog === "import" && (
         <ImportDialog apiKey={apiKey} settings={aiSettings} onNeedKey={() => send({ type: "needKey", from: "import" })} onImport={importResume} onClose={closeDialog}

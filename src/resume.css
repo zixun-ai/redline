@@ -171,7 +171,7 @@
   html, body, #root, .app, .workspace, .canvas, .stage { display: block; width: auto !important; height: auto !important; margin: 0; padding: 0; overflow: visible; background: #fff; }
   .chrome:not(.workspace):not(.canvas) { display: none !important; }
   /* Tooltips and menus live outside the app, so they need hiding on their own. */
-  [data-radix-popper-content-wrapper] { display: none !important; }
+  [data-base-ui-portal] { display: none !important; }
   .page { width: 210mm; transform: none !important; box-shadow: none; }
   .print-page { position: static; visibility: visible; }
   .pagination-probe { display: none !important; }
@@ -181,3 +181,11 @@
   html:has(.print-page .multipage) { page: resume-multi; }
   .resume.multipage { min-height: 0; padding-block: 0; }
 }
+
+.t-sidebar-right aside { grid-column: 2; grid-row: 1; }
+.t-sidebar-right main { grid-column: 1; grid-row: 1; }
+.t-timeline .sec:not([data-kind="skill"]) .item:not(:last-child) { padding-bottom: calc(.75em * var(--gap)); }
+.t-timeline .sec .item + .item { margin-top: 0; }
+:is(.t-shujuan, .t-formal):lang(en) h1 { letter-spacing: .02em; }
+:is(.t-shujuan, .t-formal):lang(en) :is(.summary, .passage, .passage p) { text-indent: 0; }
+.resume :is(h1, h2, p, .item-head, .summary, .skill, li, .contact) { position: relative; }

@@ -149,7 +149,7 @@ const cases = {
     }
     await button(group, "全部").click();
     await byName(page, "textbox", "搜索模板").fill("sidebar");
-    assert.deepEqual((await page.locator("[data-template]").evaluateAll((nodes) => nodes.map((node) => node.dataset.template))).sort(), ["sidebar-clean", "sidebar-right"]);
+    assert.deepEqual((await page.locator("[data-template]").evaluateAll((nodes) => nodes.map((node) => node.dataset.template))).sort(), ["fenlan", "sidebar-clean", "sidebar-right"]);
     await byName(page, "textbox", "搜索模板").fill("不存在的模板98765");
     assert.equal(await page.locator("[data-template]").count(), 0);
     assert.equal(await page.getByText("没有匹配的模板，请换个关键词或分类。", { exact: true }).count(), 1);

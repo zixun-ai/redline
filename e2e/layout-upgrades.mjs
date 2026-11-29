@@ -18,10 +18,18 @@ const compact = (text) => text.replace(/\s/g, "");
 
 async function checkContrast(control) {
   const ratio = await control.evaluate((el) => {
-    const light = (color) => color.match(/[\d.]+/g).slice(0, 3).map(Number).map((c) => c / 255)
-      .map((c) => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
+    const ctx = document.createElement("canvas").getContext("2d");
+    const light = () => Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3).map(c => c / 255)
+      .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
       .reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
-    const style = getComputedStyle(el), a = light(style.color), b = light(style.backgroundColor);
+    // Composite the control over its ancestors so translucent coss surfaces are measured correctly.
+    const layers = [];
+    for (let node = el; node; node = node.parentElement) layers.unshift(getComputedStyle(node).backgroundColor);
+    for (const fill of layers) { ctx.fillStyle = fill; ctx.fillRect(0, 0, 1, 1); }
+    const b = light();
+    ctx.fillStyle = getComputedStyle(el).color;
+    ctx.fillRect(0, 0, 1, 1);
+    const a = light();
     return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
   });
   assert.ok(ratio >= 4.5, `filled control text must meet 4.5:1 contrast, got ${ratio.toFixed(2)}`);
@@ -123,7 +131,12 @@ const cases = {
     await page.getByRole("radio", { name: "深色", exact: true }).click();
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
     assert.equal(await page.locator(".page-live .resume").evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
-    assert.equal(await page.locator(".topbar").evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(38, 37, 33)");
+    assert.ok(await page.locator(".topbar").evaluate(el => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.fillStyle = getComputedStyle(el).backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).every(channel => channel < 64);
+    }), "the workspace header uses a dark surface");
     await page.screenshot({ path: `${out}/dark-workspace.png`, animations: "disabled" });
     await checkContrast(button(page, "填写 API Key"));
     await button(page, "填写 API Key").click();
@@ -168,7 +181,7 @@ try {
   const requested = process.argv.slice(2);
   for (const [id, run] of Object.entries(cases).filter(([id]) => !requested.length || requested.includes(id))) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce", colorScheme: "light", hasTouch: id === "touch_editor_fit" });
-    await context.route("https://**", (route) => route.abort());
+    await context.route(/^https?:/, (route) => route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
     const errors = [];

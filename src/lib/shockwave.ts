@@ -80,3 +80,13 @@ export function sweepFor(origin: { x: number; y: number }, region: Box) {
 
 /** Reduced motion keeps the glow where it starts, a couple of rings out so it rings the composer. */
 export const calmRadius = START_R + 2 * RING_W;
+
+export function srgb(css: string, fallback: number[]) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !CSS.supports("color", css.trim())) return fallback;
+  ctx.fillStyle = css.trim();
+  ctx.fillRect(0, 0, 1, 1);
+  return Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), (v) => v / 255);
+}

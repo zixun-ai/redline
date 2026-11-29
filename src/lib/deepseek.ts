@@ -104,7 +104,7 @@ async function readStream(response: Response, signal: AbortSignal, onProgress?: 
       const chunk = await reader.read();
       signal.throwIfAborted();
       if (chunk.done) {
-        pending += decoder.decode();
+        pending += decoder.decode() + "\n\n";
         consume(true);
         break;
       }
@@ -207,7 +207,7 @@ export async function chatJson(apiKey: string, messages: ChatMessage[], maxToken
   if (content.length > MAX_RESPONSE_CHARS) throw new AiError("AI 回复过长，请缩小修改范围后重试。");
   signal?.throwIfAborted();
   onProgress?.(content.length);
-  try { return JSON.parse(content) as unknown; } catch { throw new AiError("AI 没有返回可用的 JSON 结果，请重试。"); }
+  try { return JSON.parse(content.trim().match(/^```(?:json)?\s*\n([\s\S]*?)\n\s*```$/i)?.[1] ?? content) as unknown; } catch { throw new AiError("AI 没有返回可用的 JSON 结果，请重试。"); }
 }
 
 /** The cheapest real call that proves the key works. */
@@ -412,7 +412,7 @@ function tailorTargets(r: Resume) {
   return list.filter((t) => t.text.trim());
 }
 
-export function parseTailor(raw: unknown, r: Resume): TailorResult {
+export function parseTailor(raw: unknown, r: Resume, allowEmpty = false): TailorResult {
   const o = (raw ?? {}) as Record<string, unknown>;
   const targets = new Map(tailorTargets(r).map((t) => [t.id, t.text]));
   const seen = new Set<string>();
@@ -437,7 +437,7 @@ export function parseTailor(raw: unknown, r: Resume): TailorResult {
   };
   const missing = notes(o.missing), matched = notes(o.matched);
   if (o.summary !== undefined && (typeof o.summary !== "string" || o.summary.length > 1000)) throw new AiError("AI 返回的摘要格式不对，请重试。");
-  if (!edits.length && !missing.length && !matched.length) throw new AiError("AI 没有给出可用的建议，请重试。");
+  if (!edits.length && !missing.length && !matched.length && !(allowEmpty && typeof o.summary === "string" && o.summary.trim() && Array.isArray(o.edits) && !o.edits.length)) throw new AiError("AI 没有给出可用的建议，请重试。");
   return {
     summary: typeof o.summary === "string" ? o.summary : "",
     missing,
@@ -479,5 +479,5 @@ export async function auditResume(apiKey: string, resume: Resume, signal?: Abort
 格式：{"summary":"简短体检结论","matched":["原文已有的优点或清楚信息"],"missing":["待填写或核对的信息"],"edits":[{"id":"段落 id","requirement":"表达清晰度等检查项","why":"修改理由","text":"完整的新段落"}]}` },
     { role: "user", content: `# 待体检正文\n${context}` },
   ], 6000, signal, settings, onProgress);
-  return parseTailor(raw, resume);
+  return parseTailor(raw, resume, true);
 }

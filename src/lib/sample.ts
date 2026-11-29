@@ -61,9 +61,9 @@ export const blankDoc = (design: Design): Doc => ({
     basics: emptyBasics(),
     summary: { id: uid("sum"), text: "" },
     sections: [
-      section("experience", "工作经历", [emptyItem()]),
-      section("education", "教育经历", [item("", "", "", [])]),
-      section("skill", "专业技能", [item("", "", "", [""])]),
+      section("experience", design.language === "en" ? "Work experience" : "工作经历", [emptyItem()]),
+      section("education", design.language === "en" ? "Education" : "教育经历", [item("", "", "", [])]),
+      section("skill", design.language === "en" ? "Skills" : "专业技能", [item("", "", "", [""])]),
     ],
   },
 });
