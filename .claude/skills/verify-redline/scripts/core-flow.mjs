@@ -120,17 +120,20 @@ async function acceptOneRow(j) {
   await j.comment(j.firstItem.locator(".item-head"), "整段更具体");
   await page.getByRole("dialog", { name: "连接 DeepSeek" }).waitFor();
   j.ok(true, "commenting without a key opens the key dialog");
-  await page.getByRole("textbox", { name: "API Key", exact: true }).fill(FAKE_KEY);
-  if (j.id === "review") await page.getByRole("checkbox", { name: "记住 API Key", exact: true }).check();
-  await page.getByRole("button", { name: "验证并保存" }).click();
+  await page.getByRole("button", { name: "关闭" }).click();
   await page.locator(".dialog").waitFor({ state: "detached" });
-  j.ok((await page.locator(".composer textarea").inputValue()) === "整段更具体", "the draft comment survives the key dialog");
+  j.ok((await page.locator(".composer textarea").inputValue()) === "整段更具体", "the draft comment survives canceling the key dialog");
 
   j.replies.push({
     action: "edit", reply: "改了两条。", why: "更具体",
     after: { title: source.title, subtitle: source.subtitle, period: source.period, bullets: [originals[0], "第二条新写法。", "第三条新写法。"] },
   });
   await page.locator(".composer textarea").press("Enter");
+  await page.getByRole("dialog", { name: "连接 DeepSeek" }).waitFor();
+  await page.getByRole("textbox", { name: "API Key", exact: true }).fill(FAKE_KEY);
+  if (j.id === "review") await page.getByRole("checkbox", { name: "记住 API Key", exact: true }).check();
+  await page.getByRole("button", { name: "验证并保存" }).click();
+  await page.locator(".dialog").waitFor({ state: "detached" });
   await page.locator(".row").nth(1).waitFor();
   j.ok((await page.locator(".row").count()) === 2, "the suggestion lists only the two changed rows");
   j.ok(same(await j.doc(), originalDoc), "a suggestion changes nothing until it is accepted");

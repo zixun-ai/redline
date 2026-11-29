@@ -2,9 +2,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SegmentThumb } from "@/components/ui/segment-thumb";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
+import { RadioGroup } from "@base-ui/react/radio-group";
+import { Radio } from "@base-ui/react/radio";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useLanguage } from "@/lib/language";
 import { ENGLISH_DESIGN_OPTIONS, ENGLISH_TEMPLATES } from "@/lib/designLocale";
 import { cn, markScrolled, scrollMotion } from "@/lib/utils";
@@ -65,7 +68,7 @@ export function LeftPanel({ open, onOpenChange, width, onWidth, doc, selectedId,
   const tabList = useRef<HTMLDivElement>(null);
   const refocus = useRef<"toggle" | "tab" | null>(null);
   useEffect(() => {
-    const to = refocus.current === "tab" ? tabList.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]') : refocus.current === "toggle" ? toggle.current : null;
+    const to = refocus.current === "tab" ? tabList.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') : refocus.current === "toggle" ? toggle.current : null;
     refocus.current = null;
     if (!to) return;
     to.dataset.quiet = "";
@@ -84,12 +87,13 @@ export function LeftPanel({ open, onOpenChange, width, onWidth, doc, selectedId,
   }, [open, onOpenChange]);
   const show = (id: PanelTab) => { setTab(id); refocus.current = "tab"; onOpenChange(true, true); };
 
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘\\" : "Ctrl+\\";
   const toggleLabel = open ? t("收起左栏", "Collapse left panel") : t("展开左栏", "Expand left panel");
 
   return (
-    <aside ref={root} className={cn("panel left chrome", !open && "docked")}>
+    <aside ref={root} aria-label={t("简历编辑栏", "Resume editing panel")} className={cn("panel left chrome", !open && "docked")}>
       <div className="panel-head">
-        <IconButton ref={toggle} label={toggleLabel} tip={`${toggleLabel} (⌘\\)`} side={open ? "bottom" : "right"}
+        <IconButton ref={toggle} label={toggleLabel} tip={`${toggleLabel} (${shortcut})`} side={open ? "bottom" : "right"}
           onClick={() => onOpenChange(!open, true)}
           // Focus handed back by the fold isn't a visit, so it doesn't open the tooltip.
           onFocus={(e) => { if (e.currentTarget.dataset.quiet !== undefined) e.preventDefault(); }}>
@@ -98,7 +102,6 @@ export function LeftPanel({ open, onOpenChange, width, onWidth, doc, selectedId,
         {open ? (
           <Tabs className="min-w-0 flex-1" value={tab} onValueChange={(v) => setTab(v as PanelTab)}>
             <TabsList ref={tabList} aria-label={t("简历编辑", "Resume editor")} className="grid w-full grid-flow-col auto-cols-fr">
-              <SegmentThumb index={PANEL_TABS.findIndex((t) => t.id === tab)} labels={PANEL_TABS.map((tab) => t(tab.name, tab.english))} />
               {PANEL_TABS.map(({ id, name, english }) => <TabsTrigger key={id} value={id} id={`${tabsId}-${id}`} aria-controls={`${tabsId}-${id}-panel`}>{t(name, english)}</TabsTrigger>)}
             </TabsList>
           </Tabs>
@@ -111,7 +114,7 @@ export function LeftPanel({ open, onOpenChange, width, onWidth, doc, selectedId,
         )}
       </div>
       {/* Hidden rather than unmounted, so each tab keeps its scroll, its open entries and anything half typed. */}
-      <ContentForm tabId={`${tabsId}-content`} hidden={!open || tab !== "content"} resume={doc.resume} selectedId={selectedId} onChange={onResume} photoEpoch={photoEpoch} template={doc.design.template} />
+      <ContentForm englishTitles={doc.design.language === "en"} tabId={`${tabsId}-content`} hidden={!open || tab !== "content"} resume={doc.resume} selectedId={selectedId} onChange={onResume} photoEpoch={photoEpoch} template={doc.design.template} />
       <DesignForm tabId={`${tabsId}-design`} hidden={!open || tab !== "design"} doc={doc} onChange={onDesign} theme={theme} onThemeChange={onThemeChange} />
       <VersionsForm tabId={`${tabsId}-versions`} hidden={!open || tab !== "versions"} doc={doc} {...versions} />
       {open && <ResizeHandle side="left" label={t("调整左栏宽度", "Resize left panel")} width={width} min={248} max={440} onWidth={onWidth} />}
@@ -178,9 +181,9 @@ const ENGLISH_KIND_TITLES: Record<SectionKind, string> = {
   experience: "Work experience", project: "Projects", education: "Education", skill: "Skills", other: "Other experience", text: "Personal profile",
 };
 
-const newSection = (kind: SectionKind): Section => kind === "text"
-  ? { id: uid("s"), kind, title: KIND_TITLES[kind], body: { id: uid("txt"), text: "" } }
-  : { id: uid("s"), kind, title: KIND_TITLES[kind], items: [] };
+const newSection = (kind: SectionKind, english: boolean): Section => kind === "text"
+  ? { id: uid("s"), kind, title: (english ? ENGLISH_KIND_TITLES : KIND_TITLES)[kind], body: { id: uid("txt"), text: "" } }
+  : { id: uid("s"), kind, title: (english ? ENGLISH_KIND_TITLES : KIND_TITLES)[kind], items: [] };
 
 const entriesOf = (s: Section | undefined) => (s && s.kind !== "text" ? s.items : []);
 
@@ -200,10 +203,15 @@ const ENGLISH_ENTRY_FIELDS: typeof ENTRY_FIELDS = {
   other: { name: "Name", sub: "Description" },
 };
 
-export function ContentForm({ hidden = false, tabId, resume, selectedId, onChange, photoEpoch = 0, template }: { hidden?: boolean; tabId?: string; photoEpoch?: number; template?: TemplateId; resume: Resume; selectedId: string | null; onChange: (r: Resume, key: string) => void }) {
+export function ContentForm({ englishTitles = false, hidden = false, tabId, resume, selectedId, onChange, photoEpoch = 0, template }: { englishTitles?: boolean; hidden?: boolean; tabId?: string; photoEpoch?: number; template?: TemplateId; resume: Resume; selectedId: string | null; onChange: (r: Resume, key: string) => void }) {
   const { english, t } = useLanguage();
   const root = useRef<HTMLDivElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
+  const placements = [
+    { value: "default", label: t("跟随模板", "Template default") },
+    { value: "main", label: t("主栏", "Main column") },
+    { value: "side", label: t("侧栏", "Sidebar") },
+  ] as const;
   const [open, setOpen] = useState(() => new Set(entriesOf(resume.sections[0]).slice(0, 1).map((it) => it.id)));
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const toggle = (id: string) => setOpen((o) => {
@@ -227,7 +235,7 @@ export function ContentForm({ hidden = false, tabId, resume, selectedId, onChang
   const reveal = useRef<string | null>(null);
   useEffect(() => { reveal.current = selectedId; }, [selectedId]);
   useEffect(() => {
-    const el = reveal.current && !hidden ? root.current?.querySelector(`[data-form="${reveal.current}"]`) : null;
+    const el = reveal.current && !hidden ? root.current?.querySelector(`[data-form="${CSS.escape(reveal.current)}"]`) : null;
     if (!el) return;
     el.scrollIntoView({ block: "nearest", behavior: scrollMotion() });
     reveal.current = null;
@@ -257,7 +265,7 @@ export function ContentForm({ hidden = false, tabId, resume, selectedId, onChang
     const target = sortFocus.current;
     sortFocus.current = null;
     if (!target) return;
-    const row = root.current?.querySelector<HTMLElement>(`[data-form="${target.id}"]`);
+    const row = root.current?.querySelector<HTMLElement>(`[data-form="${CSS.escape(target.id)}"]`);
     const original = target.label && row?.querySelector<HTMLButtonElement>(`button[aria-label="${CSS.escape(target.label)}"]:not(:disabled)`);
     (original || row?.querySelector<HTMLButtonElement>("[data-sort-step]:not(:disabled), [data-sort-handle]"))?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -295,7 +303,7 @@ export function ContentForm({ hidden = false, tabId, resume, selectedId, onChang
   const focusNext = useRef<{ id: string; at: number } | null>(null);
   /** Puts the caret in a bullet; a negative `at` means its end. */
   const place = (id: string, at: number) => {
-    const el = root.current?.querySelector<HTMLTextAreaElement>(`[data-form="${id}"] textarea`);
+    const el = root.current?.querySelector<HTMLTextAreaElement>(`[data-form="${CSS.escape(id)}"] textarea`);
     if (!el) return;
     el.focus();
     const to = at < 0 ? el.value.length : at;
@@ -360,12 +368,12 @@ export function ContentForm({ hidden = false, tabId, resume, selectedId, onChang
             <div key={group} className="basics-group">
               {i > 0 && (folds ? (
                 <h4>
-                  <button type="button" className="basics-toggle" aria-expanded={shown}
+                  <Button variant="ghost" size="sm" className="basics-toggle justify-start" aria-expanded={shown}
                     onClick={() => setUnfolded((u) => { const n = new Set(u); if (!n.delete(group)) n.add(group); return n; })}>
                     <span>{groupName}</span>
                     {!shown && <span className="basics-sum">{filled.length ? filled.join(" · ") : optionalDetails}</span>}
                     <ChevronRight size={14} className={cn("chev", shown && "open")} />
-                  </button>
+                  </Button>
                 </h4>
               ) : <h4>{groupName}</h4>)}
               {shown && (
@@ -375,7 +383,7 @@ export function ContentForm({ hidden = false, tabId, resume, selectedId, onChang
                     return (
                       <label key={f.key} className="field prop" style={english && folds ? { gridTemplateColumns: "112px minmax(0, 1fr)" } : undefined}>
                         <span><Icon size={13} aria-hidden="true" />{t(f.label, ENGLISH_BASICS[f.key])}</span>
-                        <Input quiet value={resume.basics[f.key]} placeholder={t("hint" in f ? f.hint : "空", ENGLISH_HINTS[f.key] ?? "Empty")} onChange={(e) => setBasics(f.key, e.target.value)} />
+                        <Input quiet value={resume.basics[f.key]} placeholder={t("hint" in f ? f.hint : "", ENGLISH_HINTS[f.key] ?? "")} onChange={(e) => setBasics(f.key, e.target.value)} />
                       </label>
                     );
                   })}
@@ -386,11 +394,11 @@ export function ContentForm({ hidden = false, tabId, resume, selectedId, onChang
         })}
         <div className="photo-row">
           {resume.photo && <img src={resume.photo} alt={t("证件照", "Profile photo")} />}
-          <button type="button" className="add" onClick={() => photoInput.current?.click()}>
+          <Button variant="ghost" size="xs" className="add" onClick={() => photoInput.current?.click()}>
             <ImagePlus size={12} />{resume.photo ? t("更换证件照", "Replace photo") : t("添加证件照", "Add photo")}
-          </button>
+          </Button>
           <input ref={photoInput} type="file" accept="image/*" hidden onChange={(e) => void pickPhoto(e.target)} />
-          {resume.photo && <button className="add" onClick={() => { photoRequest.current++; setPhotoDraft(null); onChange({ ...resume, photo: undefined }, ""); }}>{t("移除", "Remove")}</button>}
+          {resume.photo && <Button variant="ghost" size="xs" className="add" onClick={() => { photoRequest.current++; setPhotoDraft(null); onChange({ ...resume, photo: undefined }, ""); }}>{t("移除", "Remove")}</Button>}
           {photoDraft && photoDraft.epoch === photoEpoch && <PhotoCropDialog key={photoDraft.request} file={photoDraft.file}
             onClose={() => { photoRequest.current++; setPhotoDraft(null); }}
             onSave={(photo) => { if (photoDraft.request === photoRequest.current) { onChange({ ...latestResume.current, photo }, ""); setPhotoDraft(null); } }} />}
@@ -409,21 +417,29 @@ export function ContentForm({ hidden = false, tabId, resume, selectedId, onChang
             {grip("section", "sections", s.id, t(`模块 ${s.title}`, `Section ${s.title}`))}
             <IconButton size="icon-sm" className="section-fold" label={t(`${collapsed.has(s.id) ? "展开" : "收起"}模块 ${s.title}`, `${collapsed.has(s.id) ? "Expand" : "Collapse"} section ${s.title}`)} aria-expanded={!collapsed.has(s.id)}
               onClick={() => setCollapsed((previous) => { const next = new Set(previous); if (!next.delete(s.id)) next.add(s.id); return next; })}><ChevronRight size={13} className={cn("chev", !collapsed.has(s.id) && "open")} /></IconButton>
-            <input className="group-title" value={s.title} aria-label={t("模块名称", "Section title")} onChange={(e) => setSection({ ...s, title: e.target.value }, `sec.${s.id}`)} />
+            <Input quiet className="group-title" value={s.title} aria-label={t("模块名称", "Section title")} onChange={(e) => setSection({ ...s, title: e.target.value }, `sec.${s.id}`)} />
             <IconButton size="icon-sm" label={t("上移模块", "Move section up")} data-sort-step="up" disabled={si === 0} onClick={() => reorder(resume.sections, si, si - 1, (sections) => onChange({ ...resume, sections }, ""), s.title)}><ArrowUp size={13} /></IconButton>
             <IconButton size="icon-sm" label={t("下移模块", "Move section down")} data-sort-step="down" disabled={si === resume.sections.length - 1} onClick={() => reorder(resume.sections, si, si + 1, (sections) => onChange({ ...resume, sections }, ""), s.title)}><ArrowDown size={13} /></IconButton>
             <IconButton size="icon-sm" label={t("删除模块", "Delete section")} onClick={() => onChange({ ...resume, sections: resume.sections.filter((x) => x.id !== s.id) }, "")}><Trash2 size={13} /></IconButton>
           </div>
 
           {!collapsed.has(s.id) && <>
-          {template && getTemplate(template).layout?.startsWith("sidebar") && <label className="section-placement">{t("显示位置", "Position")}
-            <select aria-label={t(`${s.title}显示位置`, `Position of ${s.title}`)} value={resume.sectionPlacement?.[s.id] ?? ""} onChange={(e) => {
-              const sectionPlacement = { ...resume.sectionPlacement };
-              if (e.target.value) sectionPlacement[s.id] = e.target.value as "main" | "side";
-              else delete sectionPlacement[s.id];
-              onChange({ ...resume, sectionPlacement }, "");
-            }}><option value="">{t("跟随模板", "Template default")}</option><option value="main">{t("主栏", "Main column")}</option><option value="side">{t("侧栏", "Sidebar")}</option></select>
-          </label>}
+          {template && getTemplate(template).layout?.startsWith("sidebar") && (
+            <div className="section-placement">
+              <span className="shrink-0">{t("显示位置", "Position")}</span>
+              <Select items={placements} value={resume.sectionPlacement?.[s.id] ?? "default"} onValueChange={(next) => {
+                const sectionPlacement = { ...resume.sectionPlacement };
+                if (next === "main" || next === "side") sectionPlacement[s.id] = next;
+                else delete sectionPlacement[s.id];
+                onChange({ ...resume, sectionPlacement }, "");
+              }}>
+                <SelectTrigger size="sm" className="min-w-0" aria-label={t(`${s.title}显示位置`, `Position of ${s.title}`)}><SelectValue /></SelectTrigger>
+                <SelectPopup>
+                  {placements.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                </SelectPopup>
+              </Select>
+            </div>
+          )}
           {s.kind === "text" ? (
             <div data-form={s.body.id}>
               <AutoText label={s.title || t("正文", "Body text")} value={s.body.text} onChange={(text) => setSection({ ...s, body: { ...s.body, text } }, `txt.${s.body.id}`)} />
@@ -439,14 +455,14 @@ export function ContentForm({ hidden = false, tabId, resume, selectedId, onChang
                 {...dropTarget("item", s.id, it.id, (source) => reorder(s.items, s.items.findIndex((x) => x.id === source), ii, (items) => setSection({ ...s, items }, ""), t("条目", "Entry")))}>
                 <div className="entry-row">
                   {grip("item", s.id, it.id, t(`条目 ${it.title || fields.name}`, `Entry ${it.title || fields.name}`))}
-                  <button className="entry-toggle" aria-expanded={expanded} aria-label={expanded ? it.title || fields.name : undefined} onClick={() => toggle(it.id)}>
+                  <Button variant="ghost" size="sm" className="entry-toggle justify-start" aria-expanded={expanded} aria-label={expanded ? it.title || fields.name : undefined} onClick={() => toggle(it.id)}>
                     <ChevronRight size={13} className={expanded ? "chev open" : "chev"} />
                     {!expanded && <><span className="entry-name">{it.title}</span>{sub && <span className="entry-sub">{sub}</span>}</>}
-                  </button>
+                  </Button>
                   {/* An open entry's name is edited where it's shown rather than repeated as a field. Typing keeps it
                       open, since an entry with no name is held open and would fold at the first letter. */}
                   {expanded && (
-                    <input className="entry-title" data-form={titleId(it.id)} value={it.title} placeholder={fields.name} aria-label={fields.name}
+                    <Input quiet className="entry-title" data-form={titleId(it.id)} value={it.title} placeholder={fields.name} aria-label={fields.name}
                       onChange={(e) => { setOpen((o) => new Set(o).add(it.id)); setItem(s, it, { title: e.target.value }, `it.${it.id}.t`); }} />
                   )}
                   <div className="entry-tools">
@@ -480,13 +496,13 @@ export function ContentForm({ hidden = false, tabId, resume, selectedId, onChang
                         </div>
                       ))}
                     </div>
-                    <button className="add" onClick={() => { const id = uid("b"); focusNext.current = { id, at: 0 }; setItem(s, it, { bullets: [...it.bullets, { id, text: "" }] }, ""); }}><Plus size={12} />{t("添加一条", "Add bullet")}</button>
+                    <Button variant="ghost" size="xs" className="add" onClick={() => { const id = uid("b"); focusNext.current = { id, at: 0 }; setItem(s, it, { bullets: [...it.bullets, { id, text: "" }] }, ""); }}><Plus size={12} />{t("添加一条", "Add bullet")}</Button>
                   </div>
                 )}
               </div>
             );
           })}
-          <button className="add" onClick={() => setSection({ ...s, items: [...s.items, { id: uid("it"), title: "", subtitle: "", period: "", bullets: [] }] }, "")}><Plus size={12} />{t("添加条目", "Add entry")}</button>
+          <Button variant="ghost" size="xs" className="add" onClick={() => setSection({ ...s, items: [...s.items, { id: uid("it"), title: "", subtitle: "", period: "", bullets: [] }] }, "")}><Plus size={12} />{t("添加条目", "Add entry")}</Button>
           </>}
           </>}
         </section>
@@ -494,9 +510,9 @@ export function ContentForm({ hidden = false, tabId, resume, selectedId, onChang
 
       <div className="add-section">
         {(Object.keys(KIND_TITLES) as SectionKind[]).map((kind) => (
-          <button key={kind} className="add" onClick={() => onChange({ ...resume, sections: [...resume.sections, newSection(kind)] }, "")}>
+          <Button variant="ghost" size="xs" key={kind} className="add" onClick={() => onChange({ ...resume, sections: [...resume.sections, newSection(kind, englishTitles)] }, "")}>
             <Plus size={12} />{t(KIND_TITLES[kind], ENGLISH_KIND_TITLES[kind])}
-          </button>
+          </Button>
         ))}
       </div>
     </div>
@@ -516,7 +532,7 @@ function VersionsForm({ hidden, tabId, doc, versions, temporary, onSaveVersion, 
   const renameFocus = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (renaming || !renameFocus.current) return;
-    root.current?.querySelector<HTMLButtonElement>(`[data-version="${renameFocus.current}"] [data-version-rename]`)?.focus();
+    root.current?.querySelector<HTMLButtonElement>(`[data-version="${CSS.escape(renameFocus.current)}"] [data-version-rename]`)?.focus();
     renameFocus.current = null;
   }, [renaming]);
   const backupInput = useRef<HTMLInputElement>(null);
@@ -575,17 +591,17 @@ function VersionsForm({ hidden, tabId, doc, versions, temporary, onSaveVersion, 
   );
 }
 
-const SEGMENT = "relative z-[1] h-[26px] min-w-0 px-0 text-[13px] font-normal text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground";
-
-function Segments<T extends string>({ value, options, onPick, label }: { value: T; options: { id: T; name: string }[]; onPick: (v: T) => void; label?: string }) {
+function Segments<T extends string>({ value, options, onPick, label }: { value: T; options: { id: T; name: string }[]; onPick: (v: T) => void; label: string }) {
   const { t } = useLanguage();
   const name = (option: (typeof options)[number]) => t(option.name, ENGLISH_DESIGN_OPTIONS[option.name] ?? option.name);
   return (
-    <ToggleGroup type="single" aria-label={label} className="segmented grid items-stretch gap-0" style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}
-      value={value} onValueChange={(v) => v && onPick(v as T)}>
-      <SegmentThumb index={options.findIndex((o) => o.id === value)} labels={options.map(name)} />
-      {options.map((o) => <ToggleGroupItem key={o.id} value={o.id} className={SEGMENT}>{name(o)}</ToggleGroupItem>)}
-    </ToggleGroup>
+    <SegmentedControl size="sm" aria-label={label} className="w-full items-stretch"
+      render={<RadioGroup value={value} onValueChange={(next: T) => onPick(next)} />}>
+      {options.map((option) => (
+        <SegmentedControlItem key={option.id} className="h-auto min-h-7 min-w-0 flex-1 whitespace-normal px-1 py-1 text-xs leading-snug text-muted-foreground sm:h-auto sm:text-xs"
+          render={<Radio.Root value={option.id} />}>{name(option)}</SegmentedControlItem>
+      ))}
+    </SegmentedControl>
   );
 }
 
@@ -598,12 +614,12 @@ function DesignForm({ hidden, tabId, doc, onChange, theme, onThemeChange }: { hi
   const [hex, setHex] = useState(d.accent);
   const [category, setCategory] = useState("全部");
   const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
   const designLabel = (label: string) => t(label, ENGLISH_DESIGN_OPTIONS[label] ?? label);
   const templates = TEMPLATES.filter((template) => {
     if (category !== "全部" && template.category !== category) return false;
     const translated = ENGLISH_TEMPLATES[template.id];
-    const terms = [template.name, template.note, template.category, template.id];
-    if (english) terms.push(translated.name, translated.note, ENGLISH_DESIGN_OPTIONS[template.category]);
+    const terms = [template.name, template.note, template.category, template.id, translated.name, translated.note, ENGLISH_DESIGN_OPTIONS[template.category]];
     return terms.join(" ").toLowerCase().includes(query.trim().toLowerCase());
   });
   const currentTemplate = getTemplate(d.template);
@@ -617,20 +633,24 @@ function DesignForm({ hidden, tabId, doc, onChange, theme, onThemeChange }: { hi
       </section>
       <section className="group">
         <h3>{t("模板", "Templates")} <small>{t(`${TEMPLATES.length} 款`, String(TEMPLATES.length))}</small></h3>
-        <Input className="template-search" aria-label={t("搜索模板", "Search templates")} placeholder={t("搜索模板或用途", "Search by name or use")} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <Input ref={search} className="template-search" aria-label={t("搜索模板", "Search templates")} placeholder={t("搜索模板或用途", "Search by name or use")} value={query} onChange={(e) => setQuery(e.target.value)} />
         <div className="template-filters" role="group" aria-label={t("模板分类", "Template categories")}>
-          {["全部", ...new Set(TEMPLATES.map((t) => t.category))].map((name) => <button type="button" key={name} aria-pressed={category === name} onClick={() => setCategory(name)}>{designLabel(name)}</button>)}
+          {["全部", ...new Set(TEMPLATES.map((t) => t.category))].map((name) => <Button variant={category === name ? "secondary" : "ghost"} size="xs" key={name} aria-pressed={category === name} onClick={() => setCategory(name)}>{designLabel(name)}</Button>)}
         </div>
         <p className="template-current">{t(`当前：${currentName} · ${templates.length} 款可选`, `Current: ${currentName} · ${templates.length} available`)}</p>
         <div className="templates">
           {templates.map((t) => (
-            <button type="button" key={t.id} data-template={t.id} aria-pressed={d.template === t.id} className={d.template === t.id ? "tpl on" : "tpl"} onClick={() => onChange({ ...d, template: t.id }, "")}>
-              <div className="thumb" style={{ "--accent": d.accent } as CSSProperties}><Skeleton template={t.id} /></div>
+            <Button variant="ghost" className={cn("tpl block h-auto min-w-0 whitespace-normal p-0 text-left sm:h-auto", d.template === t.id && "on")} key={t.id} data-template={t.id} aria-pressed={d.template === t.id} onClick={() => onChange({ ...d, template: t.id }, "")}>
+              <div className="thumb w-full" style={{ "--accent": d.accent } as CSSProperties}><Skeleton template={t.id} /></div>
               <b>{english ? ENGLISH_TEMPLATES[t.id].name : t.name}</b><span>{english ? ENGLISH_TEMPLATES[t.id].note : t.note}</span>
-            </button>
+            </Button>
           ))}
         </div>
-        {!templates.length && <p className="hint" role="status">{t("没有匹配的模板，请换个关键词或分类。", "No matching templates. Try another search or category.")}</p>}
+        {!templates.length && <>
+          <p className="hint" role="status">{t("没有匹配的模板，请换个关键词或分类。", "No matching templates. Try another search or category.")}</p>
+          {/* The button goes with the empty state, so it hands focus back to the search. */}
+          <Button variant="outline" size="xs" onClick={() => { setQuery(""); setCategory("全部"); search.current?.focus(); }}>{t("清除搜索和筛选", "Clear search and filters")}</Button>
+        </>}
         <p className="hint">{t("切换模板会保留正文和批注。侧重点模板只调整显示顺序。网申可优先选简素；请以招聘系统的预览为准。", "Switch templates to change the layout and keep your text and comments. Focused templates reorder sections on the page. For online applications, try Plain Text and check the preview in the recruitment system.")}</p>
       </section>
       <section className="group">
@@ -651,16 +671,16 @@ function DesignForm({ hidden, tabId, doc, onChange, theme, onThemeChange }: { hi
         <h3>{t("强调色", "Accent color")}</h3>
         <div className="swatches">
           {ACCENTS.map((c) => (
-            <button key={c.hex} className={same(d.accent, c.hex) ? "on" : ""} style={{ background: c.hex }} title={designLabel(c.name)} aria-label={t(`强调色 ${c.name}`, `Accent color: ${designLabel(c.name)}`)} onClick={() => onChange({ ...d, accent: c.hex }, "")} />
+            <Button variant="outline" size="icon-xs" key={c.hex} aria-pressed={same(d.accent, c.hex)} className={cn("aria-pressed:ring-2 aria-pressed:ring-ring aria-pressed:ring-offset-2 aria-pressed:ring-offset-background", same(d.accent, c.hex) && "on")} style={{ background: c.hex }} title={designLabel(c.name)} aria-label={t(`强调色 ${c.name}`, `Accent color: ${designLabel(c.name)}`)} onClick={() => onChange({ ...d, accent: c.hex }, "")} />
           ))}
         </div>
         <div className="custom-color">
           <label className={custom ? "picker on" : "picker"} style={{ background: d.accent }}>
-            <input type="color" aria-label={t("自选颜色", "Custom color")} value={d.accent.toLowerCase()} onChange={(e) => onChange({ ...d, accent: e.target.value.toUpperCase() }, "accent")} />
+            <Input nativeInput unstyled type="color" aria-label={t("自选颜色", "Custom color")} value={d.accent.toLowerCase()} onChange={(e) => onChange({ ...d, accent: e.target.value.toUpperCase() }, "accent")} />
           </label>
           <span>{t("自选颜色", "Custom color")}</span>
           <Input
-            className="hex ml-auto w-24"
+            className="hex"
             aria-label={t("颜色色值", "Hex color")}
             spellCheck={false}
             maxLength={7}
@@ -681,64 +701,60 @@ function DesignForm({ hidden, tabId, doc, onChange, theme, onThemeChange }: { hi
           {FONTS.map((f) => {
             const installed = fontInstalled(f.families);
             return (
-              <button
+              <Button variant={d.font === f.id ? "secondary" : "outline"} aria-pressed={d.font === f.id}
                 key={f.id}
-                className={d.font === f.id ? "font on" : "font"}
+                className={cn("font h-auto flex-col gap-0 whitespace-normal sm:h-auto", d.font === f.id && "on")}
                 disabled={!installed}
                 title={installed ? designLabel(f.note) : t("本机没有这个字体", "Font unavailable on this device")}
                 onClick={() => onChange({ ...d, font: f.id }, "")}
               >
                 <b aria-hidden="true" style={{ fontFamily: fontStack({ ...d, font: f.id, latin: "auto" }) }}>永 Aa</b>
                 <span>{designLabel(f.name)}{!installed && t(" · 本机没有", " · Unavailable")}</span>
-              </button>
+              </Button>
             );
           })}
         </div>
       </section>
       <section className="group">
         <h3>{t("西文和数字字体", "Latin and numeral font")}</h3>
-        <Segments value={d.latin} options={LATIN_FONTS} onPick={(latin) => onChange({ ...d, latin }, "")} />
+        <Segments label={t("西文和数字字体", "Latin and numeral font")} value={d.latin} options={LATIN_FONTS} onPick={(latin) => onChange({ ...d, latin }, "")} />
       </section>
       <section className="group">
         <h3>{t("标题样式", "Heading style")}</h3>
-        <Segments value={d.heading} options={HEADINGS} onPick={(heading) => onChange({ ...d, heading }, "")} />
+        <Segments label={t("标题样式", "Heading style")} value={d.heading} options={HEADINGS} onPick={(heading) => onChange({ ...d, heading }, "")} />
       </section>
       <section className="group">
         <h3>{t("间距", "Spacing")}</h3>
-        <Segments value={d.density} options={DENSITIES} onPick={(density) => onChange({ ...d, density }, "")} />
+        <Segments label={t("间距", "Spacing")} value={d.density} options={DENSITIES} onPick={(density) => onChange({ ...d, density }, "")} />
       </section>
       <section className="group">
         <h3>{t("页边距", "Margins")}</h3>
-        <Segments value={d.margin} options={MARGINS} onPick={(margin) => onChange({ ...d, margin }, "")} />
+        <Segments label={t("页边距", "Margins")} value={d.margin} options={MARGINS} onPick={(margin) => onChange({ ...d, margin }, "")} />
       </section>
       <section className="group">
         <h3>{t("字号", "Font size")} <small>{Math.round(d.fontScale * 100)}%</small></h3>
-        <Slider value={d.fontScale} onChange={(fontScale) => onChange({ ...d, fontScale }, "font")} />
+        <FontSizeSlider value={d.fontScale} onChange={(fontScale) => onChange({ ...d, fontScale }, "font")} />
       </section>
     </div>
   );
 }
 
 const SIZES = [FONT_SCALE.min, 1, FONT_SCALE.max];
-const share = (v: number) => (v - FONT_SCALE.min) / (FONT_SCALE.max - FONT_SCALE.min);
 
-/** The font size: a native range for keys and screen readers, drawn fine, with the common sizes marked under it.
- * A drag catches on 100% as it passes; the arrow keys still step one percent at a time. */
-function Slider({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+/** A pointer drag snaps to 100%. The arrow keys still step one percent at a time. */
+function FontSizeSlider({ value, onChange }: { value: number; onChange: (v: number) => void }) {
   const { t } = useLanguage();
-  const dragging = useRef(false);
   return (
-    <div className="slider">
-      <input type="range" min={FONT_SCALE.min} max={FONT_SCALE.max} step={0.01} value={value} aria-label={t("字号", "Font size")} style={{ "--pct": `calc(7px + (100% - 14px) * ${share(value)})` } as CSSProperties}
-        onPointerDown={() => { dragging.current = true; }} onPointerUp={() => { dragging.current = false; }}
-        onChange={(e) => {
-          const v = Number(e.target.value);
-          onChange(dragging.current && Math.abs(v - 1) < 0.015 ? 1 : v);
+    <div className="font-size-slider">
+      <Slider thumbAlignment="center" className="mx-2 data-[orientation=horizontal]:w-auto" min={FONT_SCALE.min} max={FONT_SCALE.max} step={0.01} value={value} getAriaLabel={() => t("字号", "Font size")}
+        onValueChange={(next, details) => {
+          const pointer = details.reason === "drag" || details.reason === "track-press";
+          onChange(pointer && Math.abs(next - 1) < 0.015 ? 1 : next);
         }} />
-      <div className="ticks">
+      <div className="flex items-center justify-between">
         {SIZES.map((s) => (
-          <button key={s} type="button" tabIndex={-1} className={Math.abs(value - s) < 0.005 ? "on" : undefined} style={{ left: `${share(s) * 100}%` }}
-            onClick={() => onChange(s)}>{Math.round(s * 100)}%</button>
+          <Button variant="ghost" size="xs" key={s} tabIndex={-1} className={cn("px-1 tabular-nums", Math.abs(value - s) >= 0.005 && "text-muted-foreground")}
+            onClick={() => onChange(s)}>{Math.round(s * 100)}%</Button>
         ))}
       </div>
     </div>
@@ -810,7 +826,7 @@ function Skeleton({ template }: { template: TemplateId }) {
     }
   }
   return (
-    <svg viewBox="0 0 105 148.5" aria-hidden="true" className={`mini-${template}`}>
+    <svg viewBox="0 0 105 148.5" aria-hidden="true" className={`mini-${template} size-full opacity-100`}>
       <g transform={info.layout === "sidebar-right" ? "translate(105 0) scale(-1 1)" : undefined}>
       {sidebar && template !== "sidebar-clean" && <rect className="side" x="0" y="0" width="31" height="148.5" />}
       {template === "sidebar-clean" && <line className="rule" x1="31" x2="31" y1="0" y2="148.5" />}

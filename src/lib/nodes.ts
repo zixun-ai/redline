@@ -362,9 +362,10 @@ export function moveClosingSummary(r: Resume, source: string): Resume {
   if (start < 0 || !titles.length || titles.some((i) => i > start)) return r;
   const lines = source.slice(0, at[start]).split("\n");
   const sameLine = lines.pop()!.trim();
-  const heading = (sameLine || lines.reverse().find((l) => l.trim()) || "").replace(/\s+/g, "").replace(/[：:]$/, "");
-  // A short line that is also content, such as a skill, is the end of the module before, not a heading.
-  const title = /^[一-龥]{2,8}$/.test(heading) && !resumeText(r).includes(heading) ? heading : "个人总结";
+  const rawHeading = (sameLine || lines.reverse().find((l) => l.trim()) || "").trim().replace(/[：:]$/, "").trim();
+  const heading = rawHeading.replace(/\s+/g, "");
+  // A short line that is also content is the end of the previous module.
+  const title = /^(summary|profile|about me|self[- ]assessment)$/i.test(rawHeading) ? rawHeading : /^[一-龥]{2,8}$/.test(heading) && !resumeText(r).includes(heading) ? heading : "个人总结";
   return {
     ...r,
     summary: { ...r.summary, text: "" },

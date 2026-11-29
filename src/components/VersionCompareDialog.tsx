@@ -12,7 +12,7 @@ const labels: Record<keyof Design, readonly [string, string]> = {
   template: ["模板", "Template"], accent: ["强调色", "Accent color"], density: ["内容疏密", "Content spacing"],
   fontScale: ["字号", "Font size"], font: ["中文字体", "Chinese font"], latin: ["西文字体", "Latin font"],
   heading: ["标题样式", "Heading style"], margin: ["页边距", "Margins"], pageLimit: ["页数限制", "Page limit"],
-  language: ["简历标签语言", "Résumé label language"], photoShape: ["照片形状", "Portrait shape"],
+  language: ["简历标签语言", "Resume label language"], photoShape: ["照片形状", "Portrait shape"],
 };
 const setting = (key: keyof Design, value: Design[keyof Design], english: boolean) => {
   if (key === "template") {
@@ -39,11 +39,11 @@ export function VersionCompareDialog({ version, current, onClose }: { version: V
   const styleChanged = JSON.stringify(version.doc.resume.nodeStyles ?? {}) !== JSON.stringify(current.resume.nodeStyles ?? {});
   return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
     <DialogContent className="dialog chrome version-compare-dialog" aria-describedby={descriptionId}
-      onCloseAutoFocus={(e) => { e.preventDefault(); if (invoker.current?.isConnected) invoker.current.focus(); }}>
-      <DialogHeader><DialogTitle>{t("与当前简历对比", "Compare with current résumé")}</DialogTitle></DialogHeader>
-      <p id={descriptionId} className="hint">{t(`从“${version.name}”到当前简历。`, `Comparing “${version.name}” with the current résumé. `)}<del>{t("删除", "Removed text")}</del>{t("为旧版内容，", " is from the saved version. ")}<ins>{t("新增", "Added text")}</ins>{t("为当前内容。", " is from the current version.")}</p>
+      finalFocus={() => invoker.current?.isConnected ? invoker.current : null}>
+      <DialogHeader><DialogTitle>{t("与当前简历对比", "Compare with current resume")}</DialogTitle></DialogHeader>
+      <p id={descriptionId} className="hint">{t(`从“${version.name}”到当前简历。`, `Comparing “${version.name}” with the current resume. `)}<del>{t("删除", "Removed text")}</del>{t("为旧版内容，", " is from the saved version. ")}<ins>{t("新增", "Added text")}</ins>{t("为当前内容。", " is from the current version.")}</p>
       {!changes.some((part) => part.t !== "same") && <p className="hint">{t("正文没有变化。", "No text changes.")}</p>}
-      <div className="version-diff" aria-label={t("简历正文差异", "Résumé text differences")} role="region">{changes.map((part, index) => part.t === "del"
+      <div className="version-diff" aria-label={t("简历正文差异", "Resume text differences")} role="region">{changes.map((part, index) => part.t === "del"
         ? <del key={index}><span className="sr-only">{t("删除：", "Removed: ")}</span>{part.s}</del>
         : part.t === "add" ? <ins key={index}><span className="sr-only">{t("新增：", "Added: ")}</span>{part.s}</ins> : <span key={index}>{part.s}</span>)}</div>
       {(design.length > 0 || photoChanged || placementChanged || styleChanged) && <section className="version-design-diff">

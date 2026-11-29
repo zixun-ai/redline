@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getPayload } from "./nodes";
 import { sampleDoc } from "./sample";
-import { safeJobProposals } from "./threads";
+import { activeQuote, safeJobProposals } from "./threads";
 import type { Doc, JobTarget, ListSection, Message, Thread } from "./types";
 
 const job: JobTarget = { id: "current-job", summary: "当前岗位", missing: [] };
@@ -80,4 +80,15 @@ describe("safeJobProposals", () => {
     if (placeholder.messages[1].proposal?.kind === "content") placeholder.messages[1].proposal.after = { text: "成果为 [待填写：数字]" };
     expect(safeJobProposals(doc, [stale, risk, placeholder], job)).toEqual([]);
   });
+});
+
+it("keeps the latest selection through clarification until a decision", () => {
+  const doc = sampleDoc();
+  const quoted: Message = { id: "q", role: "user", text: "edit", at: 0, quote: "selected" };
+  const reply: Message = { id: "r", role: "user", text: "yes", at: 2 };
+  const answer = proposalMessage(doc, "p", targetId(doc));
+  expect(activeQuote([quoted, { ...reply, role: "ai" }, reply])).toBe(quoted);
+  expect(activeQuote([quoted, answer, reply])).toBe(quoted);
+  answer.proposal!.status = "accepted";
+  expect(activeQuote([quoted, answer, reply])).toBeUndefined();
 });

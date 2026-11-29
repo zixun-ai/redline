@@ -65,7 +65,7 @@ function SectionBlock({ section, styles }: { section: Section; styles: Styles })
       {section.kind === "text"
         ? section.body.text && (
           <div data-node={section.body.id} {...look(styles, section.body.id, "passage")}>
-            {section.body.text.split("\n").map((line, i) => { const start = offset; offset += line.length + 1; return <p key={i}><RichText text={line} offset={start} /></p>; })}
+            {section.body.text.split("\n").map((line, i) => { const start = offset; offset += line.length + 1; return <p key={i}>{line ? <RichText text={line} offset={start} /> : <br />}</p>; })}
           </div>
         )
         : section.items.map((it) => <ItemBlock key={it.id} item={it} kind={section.kind} styles={styles} />)}
@@ -103,7 +103,7 @@ function Body({ resume, design }: { resume: Resume; design: Design }): ReactNode
           <Summary resume={resume} />
           {main.map((s) => <SectionBlock key={s.id} section={s} styles={resume.nodeStyles} />)}
         </main>;
-    return <div className="split">{layout === "sidebar-right" ? <>{content}{sidebar}</> : <>{sidebar}{content}</>}</div>;
+    return <div className="split">{sidebar}{content}</div>;
   }
   return (
     <>

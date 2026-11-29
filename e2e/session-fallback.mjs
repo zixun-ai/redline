@@ -94,7 +94,7 @@ const cases = {
     const doc = await stored(seed, "doc");
     await seed.close();
     const fresh = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    await fresh.route("https://**", route => route.abort());
+    await fresh.route(/^https?:/, route => route.abort());
     try {
       doc.resume.basics.name = "旧版数据";
       const page = await open(fresh, "missing", doc);
@@ -120,7 +120,7 @@ const cases = {
 try {
   for (const [id, run] of Object.entries(cases)) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
-    await context.route("https://**", route => route.abort());
+    await context.route(/^https?:/, route => route.abort());
     const errors = [];
     context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
     try {

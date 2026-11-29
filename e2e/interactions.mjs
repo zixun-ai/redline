@@ -43,6 +43,15 @@ async function comment(page, n, text) {
   await page.locator(".thread.on .proposal.pending").waitFor();
 }
 
+const themeColor = (page, token) => page.evaluate((name) => {
+  const probe = document.createElement("span");
+  probe.style.color = `var(${name})`;
+  document.body.append(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color;
+}, token);
+
 const composerValue = (page) => page.locator(".composer textarea").inputValue();
 const inCanvas = (page, selector) => page.evaluate((s) => {
   const view = document.querySelector(".canvas").getBoundingClientRect();
@@ -67,7 +76,7 @@ async function sample(page, read, act, ms = 400) {
   const paper = await page.locator(".page-live").innerText();
   await page.getByRole("button", { name: "English", exact: true }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
-  await page.getByRole("dialog", { name: "Import an existing résumé" }).waitFor();
+  await page.getByRole("dialog", { name: "Import an existing resume" }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.getByRole("tab", { name: "Layout", exact: true }).click();
@@ -121,7 +130,13 @@ async function sample(page, read, act, ms = 400) {
   await page.locator(".composer textarea").fill("");
   await page.getByRole("button", { name: "展开格式" }).click();
   ok(await page.locator(".format").count() === 1, "T opens the formatting bar");
-  ok(await page.locator(".format .color-dot").first().evaluate((el) => el.offsetWidth) === 24, "color dots are 24 wide");
+  const formatting = page.getByRole("toolbar", { name: "组件格式" });
+  await formatting.getByRole("button", { name: "左对齐" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Space");
+  ok(await formatting.getByRole("button", { name: "居中", exact: true }).getAttribute("aria-pressed") === "true"
+    && await line(page, 0).evaluate(el => getComputedStyle(el).textAlign) === "center",
+    "arrow keys select a formatting tool and Space applies it to the document");
   await reload(page);
   await line(page, 0).click();
   ok(await page.locator(".format").count() === 1, "the formatting bar stays open after a reload");
@@ -309,7 +324,10 @@ async function sample(page, read, act, ms = 400) {
   }, () => page.getByRole("button", { name: "导入" }).click(), 300);
   const seen = centers.filter((x) => x !== null);
   ok(seen.length > 2 && Math.max(...seen) - Math.min(...seen) < 2, "a dialog appears in place");
-  const states = await sample(page, () => document.querySelector('[role="dialog"]')?.dataset.state ?? "gone",
+  const states = await sample(page, () => {
+    const dialog = document.querySelector('[role="dialog"]');
+    return dialog ? (dialog.hasAttribute("data-closed") ? "closed" : "open") : "gone";
+  },
     () => page.keyboard.press("Escape"));
   ok(states.includes("closed"), "a dialog stays while it fades out");
   ok(states.at(-1) === "gone", "and is removed afterwards");
@@ -362,13 +380,12 @@ async function sample(page, read, act, ms = 400) {
   const page = await open();
   ok((await page.locator(".save-state").innerText()) === "已保存在本机", "the toolbar says where work is kept");
   const color = (selector) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).color);
-  const muted = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--muted").trim());
-  ok(muted === "#6b6863", "muted text is darker");
+  ok(await color(".save-state") === await themeColor(page, "--muted-foreground"), "saved status uses the secondary text color");
   const title = await page.locator(".group h3, .group-title").first().evaluate((el) => {
     const s = getComputedStyle(el);
     return `${s.fontSize}/${s.fontWeight}`;
   });
-  ok(title === "14px/600", "group titles lead the panel");
+  ok(title === "15px/600", "group titles lead the panel");
   ok(await page.locator(".form:not([hidden])").evaluate((el) => getComputedStyle(el).animationName) === "none", "switching tabs has no fade");
   await comment(page, 0, "第一条");
   const entrance = () => page.locator(".thread").evaluate((el) => getComputedStyle(el).animationName);
@@ -394,27 +411,27 @@ async function sample(page, read, act, ms = 400) {
   await seed(page, { doc: overflowDoc });
   await reload(page);
   await page.locator(".fit.over").waitFor();
-  ok(await color(".fit.over") === "rgb(138, 87, 7)", "the page overflow warning is amber, not the red pen");
+  ok(await color(".fit.over") === await themeColor(page, "--warning-foreground"), "the page overflow warning uses the warning text color");
   await page.context().close();
 }
 
 {
   const page = await open();
   await page.getByRole("button", { name: "缩小" }).hover();
-  const content = page.locator('[data-radix-popper-content-wrapper] > *').first();
+  const content = page.locator('[data-slot="tooltip-popup"]', { hasText: "缩小" });
   await content.waitFor();
   const origin = await content.evaluate((el) => getComputedStyle(el).transformOrigin);
   const side = await content.getAttribute("data-side");
   const [, y] = origin.split(" ").map(parseFloat);
   const height = await content.evaluate((el) => el.offsetHeight);
   ok(side === "top" ? y >= height - 1 : y <= 1, `a tooltip grows from its trigger (${origin}, ${side})`);
-  // Radix ignores a trigger until the pointer has moved past the last one, so move the way a real mouse does.
+  // Move across both adjacent triggers as a user would.
   const next = await page.getByRole("button", { name: "放大" }).boundingBox();
   await page.mouse.move(next.x + next.width / 2, next.y + next.height / 2, { steps: 8 });
   await page.mouse.move(next.x + next.width / 2 + 2, next.y + next.height / 2, { steps: 2 });
-  const instant = page.locator('[data-radix-popper-content-wrapper] > [data-state="instant-open"]');
+  const instant = page.locator('[data-slot="tooltip-popup"]', { hasText: "放大" });
   await instant.waitFor();
-  ok(await instant.evaluate((el) => getComputedStyle(el).animationName) === "none", "the next tooltip skips the animation");
+  ok(await instant.evaluate((el) => parseFloat(getComputedStyle(el).transitionDuration) === 0), "the next tooltip opens without a transition delay");
   await page.context().close();
 }
 
@@ -442,8 +459,11 @@ async function sample(page, read, act, ms = 400) {
     () => accept.click(), 200);
   ok(names.includes("redline-calm"), "an accepted change still flashes, without the sweep");
   await page.getByRole("button", { name: "导入" }).click();
-  const moved = await page.locator('[role="dialog"]').evaluate((el) => getComputedStyle(el).getPropertyValue("--tw-enter-scale"));
-  ok(moved.trim() === "1", "dialogs don't scale");
+  const scales = await sample(page, () => {
+    const dialog = document.querySelector('[role="dialog"]');
+    return dialog ? getComputedStyle(dialog).scale : null;
+  }, () => page.keyboard.press("Escape"));
+  ok(scales.every(value => value === null || value === "none" || Number(value) === 1), "dialogs stay at full scale with reduced motion");
   await page.context().close();
 }
 
@@ -451,6 +471,91 @@ async function sample(page, read, act, ms = 400) {
   const page = await open({ viewport: { width: 1180, height: 820 }, isMobile: true, hasTouch: true });
   ok(await page.evaluate(() => matchMedia("(hover: none)").matches), "this is a touch screen");
   ok(await page.locator(".entry-tools").first().evaluate((el) => getComputedStyle(el).opacity) === "1", "sort and delete are visible on touch");
+  await page.context().close();
+}
+
+{
+  const page = await open();
+  const sections = page.locator(".page-live .sec");
+  const count = await sections.count();
+  await page.getByRole("button", { name: "删除模块", exact: true }).first().click();
+  ok(await sections.count() === count - 1, "deleting a section removes it from the canvas");
+  await page.getByRole("button", { name: "导入" }).click();
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Control+z");
+  ok(await sections.count() === count - 1, "undo inside a modal leaves the resume alone");
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await page.locator(".toast").getByRole("button", { name: "撤销" }).click();
+  ok(await sections.count() === count, "the section toast restores the deleted section");
+  await comment(page, 0, "改一下");
+  await page.locator(".proposal").getByRole("button", { name: "拒绝", exact: true }).click();
+  await page.keyboard.press("Control+z");
+  await page.locator(".proposal.pending").waitFor();
+  await page.keyboard.press("Control+y");
+  ok(!(await page.locator(".proposal.pending").count()), "redo restores a rejected decision");
+  await page.context().close();
+}
+
+{
+  const page = await open({}, { key: false });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", { get() { throw new DOMException("Blocked", "SecurityError"); } });
+  });
+  await page.reload();
+  await page.locator(".page-live").waitFor();
+  ok(!(await page.getByText(/API Key 保存失败/).count()), "blocked storage does not report a key save on first load");
+  await page.context().close();
+}
+
+{
+  const page = await open();
+  await seed(page, { job: { id: "job", summary: "需求", missing: ["技能", "技能"] } });
+  await reload(page);
+  await page.locator(".job").waitFor();
+  await page.getByRole("tab", { name: "已解决" }).click();
+  await page.getByText("还没有已解决的批注").waitFor();
+  ok(true, "the resolved tab has an empty state during job matching");
+  await page.context().close();
+}
+
+{
+  const page = await open();
+  const form = page.locator(".form textarea").first();
+  await form.fill("很长。".repeat(1500));
+  const changed = await form.inputValue();
+  await page.getByRole("button", { name: "压缩到一页" }).click();
+  await page.getByText("无法压到一页，已恢复原版式", { exact: true }).waitFor();
+  await page.keyboard.press("Control+z");
+  ok((await form.inputValue()) !== changed, "one undo after failed fit reverts the real text edit");
+  await page.context().close();
+}
+
+{
+  const page = await open();
+  await page.evaluate(() => localStorage.setItem("redline.connection.v1", JSON.stringify({
+    settings: { baseUrl: "https://example.test/v1", model: "custom" }, key: "test"
+  })));
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.fetch = (url, init) => {
+      if (!String(url).startsWith("https://example.test/")) return original(url, init);
+      const stream = new ReadableStream({ start(controller) {
+        const encode = text => new TextEncoder().encode(text);
+        controller.enqueue(encode('data: {"choices":[{"delta":{"content":"{"}}]}\n\n'));
+        window.finishProgressTest = () => { controller.close(); };
+      } });
+      return Promise.resolve(new Response(stream, { headers: { "content-type": "text/event-stream" } }));
+    };
+  });
+  await reload(page);
+  await line(page, 0).click();
+  await page.locator(".composer textarea").fill("调整");
+  await page.keyboard.press("Enter");
+  await page.locator(".thinking").getByText("1 字符").waitFor();
+  ok(await page.locator(".thinking span").first().innerText() === "AI 正在修改", "custom services show their own thinking label and streamed character count");
+  ok(await page.locator(".panel.right > .sr-only").innerText() === "AI 正在修改", "custom services use the same accessible label");
+  await page.evaluate(() => window.finishProgressTest());
   await page.context().close();
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { FRAGMENT, VERTEX } from "../lib/shockwaveShader";
-import { CALM_MS, LAG_MS, PEN_RINGS, SWEEP_MS, calmIntensityAt, calmRadius, intensityAt, radiusAt, sweepFor } from "../lib/shockwave";
+import { CALM_MS, LAG_MS, PEN_RINGS, SWEEP_MS, srgb, calmIntensityAt, calmRadius, intensityAt, radiusAt, sweepFor } from "../lib/shockwave";
 import { shootPage, type Shots } from "../lib/pageShot";
 import type { Design, Resume } from "../lib/types";
 
@@ -22,6 +22,7 @@ type GL = {
   look: WebGLTexture;
   lines: WebGLTexture;
   uploaded: Shots | null;
+  dispose: () => void;
 };
 
 /** Content waits this long after the last change before it is photographed, and then only when the browser is idle. */
@@ -31,21 +32,25 @@ const UNIFORMS = ["size", "scale", "center", "radius", "intensity", "lens", "rin
 function setup(el: HTMLCanvasElement): GL | null {
   const gl = el.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
   if (!gl) return null;
-  const shader = (type: number, src: string) => {
-    const s = gl.createShader(type)!;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader");
-    return s;
-  };
-  const program = gl.createProgram()!;
-  gl.attachShader(program, shader(gl.VERTEX_SHADER, VERTEX));
-  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FRAGMENT));
+  const program = gl.createProgram();
+  if (!program) return null;
+  for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
+    const shader = gl.createShader(type);
+    if (!shader) { gl.deleteProgram(program); return null; }
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
   gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "program");
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
   gl.useProgram(program);
   // One triangle that covers the whole canvas.
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   const at = gl.getAttribLocation(program, "corner");
   gl.enableVertexAttribArray(at);
@@ -66,7 +71,13 @@ function setup(el: HTMLCanvasElement): GL | null {
   gl.uniform1i(u.look, 0);
   gl.uniform1i(u.lines, 1);
   gl.uniform3fv(u.rings, PEN_RINGS.flatMap((c) => c.map((v) => v / 255)));
-  return { gl, u, look, lines, uploaded: null };
+  return { gl, u, look, lines, uploaded: null, dispose() {
+    gl.deleteTexture(look);
+    gl.deleteTexture(lines);
+    gl.deleteBuffer(buffer);
+    gl.useProgram(null);
+    gl.deleteProgram(program);
+  } };
 }
 
 function upload(g: GL, shots: Shots) {
@@ -79,9 +90,6 @@ function upload(g: GL, shots: Shots) {
   }
   g.uploaded = shots;
 }
-
-const hex = (css: string) => (css.trim().match(/[0-9a-f]{2}/gi) ?? ["0", "0", "0"]).slice(0, 3).map((v) => parseInt(v, 16) / 255);
-const rgb = (css: string) => (css.match(/[\d.]+/g) ?? ["0", "0", "0"]).slice(0, 3).map((v) => Number(v) / 255);
 
 /**
  * The glow that sweeps the canvas when the composer opens. It draws only while it runs; at rest the canvas is hidden
@@ -109,7 +117,17 @@ export function Shockwave({ canvas, page, target, resume, design, zoom, previewi
     run.current = null;
     if (ref.current) ref.current.style.display = "none";
   };
-  useEffect(() => stop, []);
+  useEffect(() => {
+    const el = ref.current!;
+    const lost = (e: Event) => { e.preventDefault(); stop(); gl.current = null; };
+    const restored = () => { gl.current = undefined; };
+    el.addEventListener("webglcontextlost", lost);
+    el.addEventListener("webglcontextrestored", restored);
+    return () => { stop(); gl.current?.dispose(); gl.current = undefined;
+      el.removeEventListener("webglcontextlost", lost);
+      el.removeEventListener("webglcontextrestored", restored);
+    };
+  }, []);
 
   // Photograph the page once it has settled; any change makes the last picture useless until the next one.
   useEffect(() => {
@@ -133,10 +151,11 @@ export function Shockwave({ canvas, page, target, resume, design, zoom, previewi
     const attempt = () => {
       if (cancelled) return;
       if (document.getAnimations().some((a) => a.playState === "running")) timer = window.setTimeout(attempt, 500);
+      else if (typeof requestIdleCallback !== "function") timer = window.setTimeout(shoot, 0);
       else idle = requestIdleCallback(shoot, { timeout: 1000 });
     };
     timer = window.setTimeout(attempt, SETTLE_MS);
-    return () => { cancelled = true; clearTimeout(timer); cancelIdleCallback(idle); };
+    return () => { cancelled = true; clearTimeout(timer); if (idle) window.cancelIdleCallback?.(idle); };
   }, [resume, design, zoom, previewing, page, canvas, calm]);
 
   // A new target restarts the sweep. Closing the composer lets a running one finish.
@@ -165,8 +184,8 @@ export function Shockwave({ canvas, page, target, resume, design, zoom, previewi
       const r0 = scroller.getBoundingClientRect();
       const sweep = sweepFor({ x: from.x + s0.left - r0.left, y: from.y + s0.top - r0.top }, { left: 0, top: 0, width: scroller.clientWidth, height: scroller.clientHeight });
       const length = calm ? CALM_MS : SWEEP_MS;
-      const desk = rgb(getComputedStyle(scroller).backgroundColor);
-      const pen = hex(getComputedStyle(scroller).getPropertyValue("--pen"));
+      const desk = srgb(getComputedStyle(scroller).backgroundColor, [0.9, 0.9, 0.9]);
+      const pen = srgb(getComputedStyle(sheet).getPropertyValue("--paper-pen"), [180/255, 53/255, 31/255]);
       const node = sheet.querySelector<HTMLElement>(`[data-node="${CSS.escape(target)}"]`);
       const t0 = performance.now();
 

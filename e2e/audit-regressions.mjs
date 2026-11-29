@@ -41,6 +41,52 @@ async function format(page, name) {
   await button(composer.getByRole("toolbar", { name: "组件格式" }), name).click();
 }
 
+async function verifyKey(page) {
+  await byName(page, "textbox", "API Key").fill(fakeKey);
+  await button(page, "验证并保存").click();
+  await button(page, "已连接").waitFor();
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+}
+
+async function removeKey(page) {
+  await button(page, "已连接").click();
+  await button(page, "移除").click();
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+}
+
+async function resumeAfterKey(j, submit, result, checkDraft = () => {}) {
+  const { page, replies, requests } = j;
+  const before = await threads(page);
+  const count = requests.length;
+  const dialog = page.getByRole("dialog");
+
+  await submit();
+  await dialog.waitFor();
+  assert.equal(await button(dialog, "验证并保存").isEnabled(), false, "a blank Key cannot resume the action");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await checkDraft();
+  assert.deepEqual(await threads(page), before, "cancel must preserve saved comments");
+  assert.equal(requests.length, count, "cancel must not send the queued action");
+
+  await j.key();
+  assert.deepEqual(await threads(page), before, "verifying a Key later must not restore the canceled action");
+  assert.equal(requests.length, count, "opening Key settings later must not send the canceled action");
+  await removeKey(page);
+
+  replies.push({ ...ask, reply: result });
+  await submit();
+  await dialog.waitFor();
+  assert.equal(requests.length, count, "the action must wait for a verified Key");
+  await verifyKey(page);
+  try {
+    await page.getByText(result, { exact: true }).waitFor();
+    return await threads(page);
+  } finally {
+    assert.equal(requests.length, count + 1, "verifying the Key must resume the action exactly once");
+  }
+}
+
 const cases = {
   async empty_before(j) {
     const { page, replies } = j;
@@ -152,7 +198,7 @@ const cases = {
     const { title, subtitle, period, bullets } = item;
     replies.push({ action: "edit", reply: "调整顺序", why: "核对用", after: { title, subtitle, period, bullets: [bullets[1].text, bullets[0].text, bullets[2].text] } });
     await j.comment(page.locator(".page-live .item-head").first(), "交换前两条顺序");
-    await button(page.locator(".proposal.pending"), "接受 2/2 处").click();
+    await button(page.locator(".proposal.pending"), "接受").click();
     const current = (await doc(page)).resume.sections[0].items[0].bullets;
     assert.equal((await threads(page))[0].targetId, bullets[0].id);
     assert.deepEqual(current.map((row) => row.id), [bullets[1].id, bullets[0].id, bullets[2].id]);
@@ -252,20 +298,18 @@ const cases = {
     const before = await snapshot(page);
     await page.evaluate(() => {
       const put = IDBObjectStore.prototype.put;
-      window.auditPutKeys = [];
-      IDBObjectStore.prototype.put = function (value, key) {
-        if (this.name === "editor") {
-          window.auditPutKeys.push(key);
-          if (key === "threads") throw new DOMException("audit fixture quota", "QuotaExceededError");
+      let writes = 0;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === "editor" && ++writes === 2) {
+          throw new DOMException("audit fixture quota", "QuotaExceededError");
         }
-        return put.call(this, value, key);
+        return put.apply(this, args);
       };
     });
     await button(page.locator(".proposal.pending"), "接受").click();
     await page.locator(".save-state.failed").waitFor();
     assert.equal(await pageBullet(page).textContent(), marker, "failed saves must preserve the user's in-memory edit");
-    assert.deepEqual((await page.evaluate(() => window.auditPutKeys)).slice(0, 2), ["doc", "threads"]);
-    assert.deepEqual(await snapshot(page), before, "a later record failure must abort the earlier document write");
+    assert.deepEqual(await snapshot(page), before, "a later record failure must roll back earlier writes");
     page.once("dialog", (dialog) => dialog.accept());
     await page.reload();
     await page.locator(".app").waitFor();
@@ -414,24 +458,69 @@ const cases = {
     return "点击未解决批注的图钉后，自动显示正确的批注页签";
   },
 
+  async comment_without_key(j) {
+    const { page } = j;
+    const { id } = await bullet(page);
+    const draft = "精炼选中的句子";
+    await page.locator(`[data-form="${id}"] textarea`).fill("保留上半句，修改下半句");
+    const target = pageBullet(page);
+    const submit = async () => {
+      await target.evaluate((el) => {
+        const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+        const range = document.createRange();
+        range.setStart(text, 6);
+        range.setEnd(text, 11);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+      });
+      await target.dispatchEvent("click");
+      await page.locator(".composer .quote").getByText("修改下半句", { exact: true }).waitFor();
+      await j.send(draft);
+    };
+    const [thread] = await resumeAfterKey(j, submit, "已收到新批注", async () => {
+      assert.equal(await page.locator(".composer textarea").inputValue(), draft);
+    });
+    assert.equal(thread.targetId, id);
+    assert.equal(thread.messages.length, 2);
+    assert.equal(thread.messages[0].text, draft);
+    assert.equal(thread.messages[0].quote, "修改下半句");
+    assert.deepEqual(thread.messages[0].quoteRange, { start: 6, end: 11 });
+    return "取消连接保留批注草稿，验证 Key 后只发送一次并保留原选区";
+  },
+
   async reply_without_key(j) {
     const { page, replies } = j;
     await j.key();
     replies.push(ask);
     await j.comment(pageBullet(page), "测试追问草稿");
     await page.getByText(ask.reply, { exact: true }).waitFor();
-    await button(page, "已连接").click();
-    await button(page, "移除").click();
-    await page.getByRole("dialog").waitFor({ state: "detached" });
+    await removeKey(page);
+    const draft = "这是刚打好的追问。";
     const reply = page.locator(".reply textarea");
-    await reply.fill("这是刚打好的追问。");
-    await reply.press("Enter");
-    await page.getByRole("dialog").waitFor();
-    await page.keyboard.press("Escape");
-    await page.getByRole("dialog").waitFor({ state: "detached" });
-    assert.equal(await reply.inputValue(), "这是刚打好的追问。");
-    assert.equal((await threads(page))[0].messages.length, 2);
-    return "缺少 API Key 时保留尚未发送的追问草稿";
+    const [thread] = await resumeAfterKey(j, async () => {
+      await reply.fill(draft);
+      await reply.press("Enter");
+    }, "已收到追问", async () => {
+      assert.equal(await reply.inputValue(), draft);
+    });
+    assert.equal(thread.messages.length, 4);
+    assert.equal(thread.messages[2].text, draft);
+    return "取消连接保留追问草稿，验证 Key 后只发送一次";
+  },
+
+  async retry_without_key(j) {
+    const { page } = j;
+    await j.key();
+    await j.comment(pageBullet(page), "需要重试的批注");
+    const retry = button(page, "重试");
+    await retry.waitFor();
+    await removeKey(page);
+    const [thread] = await resumeAfterKey(j, () => retry.click(), "重试成功", () => retry.waitFor());
+    assert.equal(thread.messages.length, 2);
+    assert.equal(thread.messages[0].text, "需要重试的批注");
+    assert.equal(thread.messages[1].text, "重试成功");
+    assert.equal(await retry.count(), 0, "a successful retry removes the failed message");
+    return "取消连接保留失败批注，验证 Key 后只重试一次";
   },
 
   async restore_race(j) {
@@ -656,10 +745,7 @@ async function open(context) {
     page, replies, requests,
     async key() {
       await button(page, "填写 API Key").click();
-      await byName(page, "textbox", "API Key").fill(fakeKey);
-      await button(page, "验证并保存").click();
-      await button(page, "已连接").waitFor();
-      await page.getByRole("dialog").waitFor({ state: "detached" });
+      await verifyKey(page);
     },
     async send(text) {
       await page.locator(".composer textarea").fill(text);

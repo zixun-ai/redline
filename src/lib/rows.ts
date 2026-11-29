@@ -5,8 +5,20 @@ export type Row = { key: string; before: string; after: string };
 
 const head = (p: ItemPayload) => [p.title, p.subtitle, p.period].filter(Boolean).join(" | ");
 
+function shifted(a: string[], b: string[]) {
+  return b.some((text, i) => a[i] !== text && a.includes(text));
+}
+
+function needsWhole(type: NodeType, before: Payload, after: Payload) {
+  if (type === "item") return shifted((before as ItemPayload).bullets, (after as ItemPayload).bullets);
+  if (type !== "section") return false;
+  const items = (p: Payload) => (p as SectionPayload).items.map((item) => flatten("item", item));
+  return shifted(items(before), items(after));
+}
+
 /** The rows of a multi-part edit that actually changed. Rows pair up by position. */
 export function changedRows(type: NodeType, before: Payload, after: Payload): Row[] {
+  if (needsWhole(type, before, after)) return [{ key: "whole", before: flatten(type, before), after: flatten(type, after) }];
   const rows: Row[] = [];
   if (type === "item") {
     const a = before as ItemPayload;
@@ -34,6 +46,8 @@ const pick = <T,>(keep: boolean, before: T | undefined, after: T | undefined) =>
 
 /** Builds the payload for the rows the user kept; every other row stays as it was. */
 export function mergeRows(type: NodeType, before: Payload, after: Payload, keep: Set<string>): Payload {
+  if (keep.has("whole")) return after;
+  if (keep.size === 0) return before;
   if (type === "item") {
     const a = before as ItemPayload;
     const b = after as ItemPayload;

@@ -34,11 +34,11 @@ vec3 ring(float x) {
   vec3 c = vec3(0.0);
   float sum = 0.0;
   for (int i = 0; i < 4; i++) {
-    float w = exp(-pow((x - (float(i) - 1.5)) / 0.8, 2.0));
+    float w = exp(-pow(abs(x - (float(i) - 1.5)) / 0.8, 2.0));
     c += rings[i] * w;
     sum += w;
   }
-  return c / sum;
+  return c / max(sum, 1e-20);
 }
 
 bool onSheet(vec2 p) { return all(greaterThanEqual(p, page.xy)) && all(lessThanEqual(p, page.xy + page.zw)); }
@@ -77,7 +77,7 @@ void main() {
   vec2 off = p - center;
   float dist = length(off);
   float x = (dist - radius) / W;
-  float alpha = intensity * exp(-1.1 * pow(x / 2.0, 2.0));
+  float alpha = intensity * exp(-1.1 * pow(abs(x) / 2.0, 2.0));
   vec3 hue = ring(x);
   float k = alpha * 0.24;
 
@@ -87,6 +87,7 @@ void main() {
 
   // Off the sheet there is only desk, plain enough that bending it shows nothing; the live page stays visible there.
   if (abs(push) < 0.05 || !onSheet(p)) {
+    if (!onSheet(p)) k *= mix(0.35, 1.0, smoothstep(0.1, 0.6, dot(desk, vec3(0.2126, 0.7152, 0.0722))));
     if (k < 0.002) discard;
     color = vec4(min(hue * 1.2, vec3(1.0)) * k, k);
     return;
@@ -99,7 +100,7 @@ void main() {
     sampleLook(p - dir * push * 0.92).b);
   base = mix(base, pen, ringAt(p - dir * push));
   vec3 lit = min(base + (hue - base) * k + hue * k * 0.2, vec3(1.0));
-  float glint = 0.3 * intensity * exp(-1.4 * pow(x / 2.0, 2.0)) * sampleLines(p - dir * push);
+  float glint = 0.3 * intensity * exp(-1.4 * pow(abs(x) / 2.0, 2.0)) * sampleLines(p - dir * push);
   lit = mix(lit, mix(hue, vec3(1.0), 0.2), glint);
   color = vec4(lit, 1.0);
 }`;

@@ -123,23 +123,30 @@ describe("rows", () => {
   const before = { title: "A", subtitle: "x", period: "1", bullets: ["一", "二", "三"] };
   const after = { title: "A", subtitle: "x", period: "1", bullets: ["一", "二改", "三改", "四"] };
 
-  it("lists only what changed", () => {
-    expect(changedRows("item", before, after).map((r) => r.key)).toEqual(["b1", "b2", "b3"]);
+  it("merges independent replacements by position", () => {
+    const revised = { ...after, bullets: after.bullets.slice(0, 3) };
+    expect(changedRows("item", before, revised).map(r => r.key)).toEqual(["b1", "b2"]);
+    expect(mergeRows("item", before, revised, new Set(["b2"]))).toMatchObject({ bullets: ["一", "二", "三改"] });
+    const adjusted = { ...before, bullets: ["二", "二改", "三"] };
+    expect(mergeRows("item", before, adjusted, new Set(["b0", "b1"]))).toMatchObject({ bullets: ["二", "二改", "三"] });
   });
-  it("merges the kept rows and leaves the others", () => {
-    expect(mergeRows("item", before, after, new Set(["b2"]))).toMatchObject({ bullets: ["一", "二", "三改"] });
-    expect(mergeRows("item", before, after, new Set(["b3"]))).toMatchObject({ bullets: ["一", "二", "三", "四"] });
+  it("keeps tail changes and full deletion individually editable", () => {
+    for (const [bullets, keys] of [
+      [[], ["b0", "b1", "b2"]], [["一", "二"], ["b2"]], [["一", "二", "三", "四"], ["b3"]],
+    ]) expect(changedRows("item", before, { ...before, bullets }).map(row => row.key)).toEqual(keys);
   });
-  it("can drop a row", () => {
-    const shorter = { ...before, bullets: ["一"] };
-    expect(mergeRows("item", before, shorter, new Set(["b1"]))).toMatchObject({ bullets: ["一", "三"] });
-  });
-  it("merges sections by item", () => {
-    const sb = { title: "T", items: [before] };
-    const sa = { title: "T2", items: [after, before] };
-    const merged = mergeRows("section", sb, sa, new Set(["i1"])) as { title: string; items: unknown[] };
-    expect(merged.title).toBe("T");
-    expect(merged.items).toHaveLength(2);
+  it("accepts or rejects shifted content as a whole", () => {
+    const reordered = { ...before, bullets: ["三", "一", "二"] };
+    const section = { title: "T", items: [before, after] };
+    const swapped = { ...section, items: [after, before] };
+    for (const [type, original, revised] of [
+      ...([["二","三"], ["一","三"], ["零","一","二","三"], ["一","零","二","三"]].map(bullets => ["item", before, { ...before, bullets }] as const)), ["item", before, reordered],
+      ["section", section, swapped],
+    ] as const) {
+      expect(changedRows(type, original, revised).map(r => r.key)).toEqual(["whole"]);
+      expect(mergeRows(type, original, revised, new Set())).toEqual(original);
+      expect(mergeRows(type, original, revised, new Set(["whole"]))).toEqual(revised);
+    }
   });
 });
 

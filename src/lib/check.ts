@@ -1,8 +1,11 @@
 import type { Resume } from "./types";
 import { resumeText } from "./nodes";
 
-const NUMBER = /\d+(?:[.,]\d+)*\s*(?:%|％|(?:万|亿|千)?(?:美元|欧元|港元|元|倍|人|个|次|名|家|项|款|年|月|天|小时|分钟|秒)|万|亿|千|ms\b|[kKwW]\b)?/g;
+const NUMBER = /\d+(?:[.,]\d+)*\s*(?:%|％|(?:万|亿|千)?(?:美元|欧元|港元|元|倍|人|个|次|名|家|项|款|年|月|天|小时|分钟|秒)|万|亿|千|(?:years?|months?|days?|hours?|minutes?|seconds?|users?|customers?|projects?|percent|milliseconds?|ms|GB|MB|TB|USD)\b|[kKwW]\b)?/g;
 const TERM = /[A-Za-z][A-Za-z0-9+#._-]*/g;
+/** Closing quotes and bold may follow the stop. Closing brackets may not, so "(Jira, etc.) Confluence" still flags Confluence. */
+const SENTENCE_START = /(?:^|[.!?\n])[\s*"'“”‘’([]*$/;
+const EMPHASIS = /[*"'“”‘’]/g;
 const PLACEHOLDER = /\[待填写[^\]]*\]/g;
 /** Words that raise someone's role. "参与" becoming "主导" adds no number, so it needs its own check. */
 const ESCALATION = ["主导", "牵头", "带领", "领导", "带队", "独立完成", "独立负责", "全面负责", "一手", "创立", "创始", "负责人", "总监", "首席", "从0到1", "从零到一"];
@@ -19,7 +22,7 @@ const quantity = (s: string) => s.replace(/[\s,]/g, "").replace(/％/g, "%").toL
 function factsOf(text: string) {
   return {
     numbers: new Set((text.match(NUMBER) ?? []).map(quantity)),
-    terms: new Set((text.match(TERM) ?? []).map((t) => t.toLowerCase())),
+    terms: new Set((text.match(TERM) ?? []).map((t) => t.toLowerCase().replace(/[.-]+$/, ""))),
   };
 }
 
@@ -33,9 +36,17 @@ export function unsupportedClaims(next: string, source: string): string[] {
   const known = factsOf(evidence);
   const found = new Set<string>();
   for (const m of clean.match(NUMBER) ?? []) if (!known.numbers.has(quantity(m))) found.add(m.trim());
-  for (const t of clean.match(TERM) ?? []) {
+  const english = !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Hangul}]/u.test(clean + evidence) && /[a-z]{2,}\s+[a-z]/i.test(`${clean} ${evidence}`.replace(EMPHASIS, ""));
+  for (const match of clean.matchAll(TERM)) {
+    const t = match[0].replace(/[.-]+$/, "");
+    if (english) {
+      const entity = /[A-Z].*[A-Z]|[+#.\d]/.test(t) || /^(aws|kubernetes|python|java|docker|terraform|postgresql|sql)$/i.test(t) || /^(React|Rust|Go)$/.test(t)
+        || (/^[A-Z]/.test(t) && !SENTENCE_START.test(clean.slice(0, match.index)));
+      if (!entity && !/^(led|spearheaded|founded|architected|director|vp)$/i.test(t)) continue;
+    }
     if (t.length >= 2 && !known.terms.has(t.toLowerCase())) found.add(t);
   }
+  if (english && /\bhead of\b/i.test(clean) && !/\bhead of\b/i.test(evidence)) found.add("head of");
   for (const word of ESCALATION) if (clean.includes(word) && !evidence.includes(word)) found.add(word);
   for (const match of clean.match(ORGANIZATION) ?? []) {
     const org = match.replace(LEAD_IN, "");

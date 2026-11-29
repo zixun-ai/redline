@@ -18,6 +18,14 @@ export type Move = keyof typeof MOVES;
 
 export const canMove = (p: Proposal | undefined, move: Move): p is Proposal => !!p && p.status === MOVES[move].from;
 
+export function activeQuote(messages: Thread["messages"]) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.proposal && message.proposal.status !== "pending") break;
+    if (message.role === "user" && message.quote) return message;
+  }
+}
+
 export const hasPending = (t: Thread) => t.messages.some((m) => m.proposal?.status === "pending");
 
 export function safeJobProposals(doc: Doc, threads: Thread[], job: JobTarget | null) {

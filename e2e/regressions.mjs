@@ -129,7 +129,7 @@ cases.import=async c=>{
   await p.locator('.dialog input[type=file]').setInputFiles({name:'old.txt',mimeType:'text/plain',buffer:Buffer.from('另一份旧原文')});
   await p.waitForFunction(()=>window.reads===3);
   await p.evaluate(()=>{
-    [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='关闭').click();
+    document.querySelector('[role=dialog] button[aria-label=关闭]').click();
     setTimeout(()=>{[...document.querySelectorAll('.actions-top button')].find(b=>b.textContent.trim()==='导入').click();window.rapidOpened=true;},20);
   });
   await p.waitForFunction(()=>window.rapidOpened);
@@ -139,8 +139,48 @@ cases.import=async c=>{
   assert.equal(await p.locator('.import-text').inputValue(),'快速重开后的原文','reopening during exit must leave reading state usable');
 
 };
+cases.importDraft = async c => {
+  await c.addInitScript(() => {
+    const read = File.prototype.text;
+    File.prototype.text = async function () {
+      const text = await read.call(this);
+      if (this.name === 'slow.txt') await new Promise(resolve => { window.releaseDraftRead = resolve; });
+      return text;
+    };
+  });
+  const page = await open(c);
+  await page.getByRole('button', { name: '导入', exact: true }).click();
+  const source = page.locator('.dialog textarea.import-text');
+  const file = page.locator('.dialog input[type=file]');
+  const upload = (name, text) => file.setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
+  await upload('slow.txt', '较早选择的文件');
+  await page.waitForFunction(() => typeof window.releaseDraftRead === 'function');
+  await source.fill('后来输入的草稿');
+  await page.evaluate(async () => {
+    window.releaseDraftRead();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await source.inputValue(), '后来输入的草稿', 'an older file read must not overwrite a newer typed draft');
+  await upload('new.txt', '最后选择的文件');
+  await page.waitForFunction(() => document.querySelector('.import-text')?.value === '最后选择的文件');
+};
 cases.motion=async c=>{
   await c.addInitScript(()=>{
+    window.requestIdleCallback = undefined;
+    window.cancelIdleCallback = undefined;
+    const uniform = WebGL2RenderingContext.prototype.uniform3f;
+    const locations = new WeakMap();
+    const lookup = WebGL2RenderingContext.prototype.getUniformLocation;
+    WebGL2RenderingContext.prototype.getUniformLocation = function(program, name) {
+      const result = lookup.call(this, program, name);
+      if (result) locations.set(result, name);
+      return result;
+    };
+    WebGL2RenderingContext.prototype.uniform3f = function(location, r, g, b) {
+      if (locations.get(location) === "desk") window.observedDesk = [r, g, b];
+      if (locations.get(location) === "pen") window.observedPen = [r, g, b];
+      return uniform.call(this, location, r, g, b);
+    };
     window.shots=0;window.uploads=0;window.draws=0;
     const serialize=XMLSerializer.prototype.serializeToString;
     XMLSerializer.prototype.serializeToString=function(n){const s=serialize.call(this,n);if(s.includes('data-shot'))window.shots++;return s;};
@@ -153,9 +193,22 @@ cases.motion=async c=>{
   assert.equal(await p.evaluate(()=>window.shots),0,'reduced motion must not prepare unused screenshots');
   await name(p).fill('减弱动效编辑');await p.getByRole('button',{name:'放大',exact:true}).click();await p.waitForTimeout(1700);
   assert.equal(await p.evaluate(()=>window.shots),0);
-  await p.emulateMedia({reducedMotion:'no-preference'});await p.waitForFunction(()=>window.shots===2);await p.waitForTimeout(150);
+  await p.emulateMedia({reducedMotion:'no-preference', colorScheme:'dark'});await p.waitForFunction(()=>window.shots===2);await p.waitForTimeout(150);
   await p.locator('.page-live li').first().click();await p.waitForTimeout(1500);
   assert.equal(await p.evaluate(()=>window.uploads),2,'normal mode still uploads both page textures');
+  const colors = await p.evaluate(() => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    const read = color => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255);
+    };
+    return { desk: window.observedDesk, pen: window.observedPen,
+      expectedDesk: read(getComputedStyle(document.querySelector(".canvas")).backgroundColor),
+      expectedPen: read(getComputedStyle(document.querySelector(".page-live")).getPropertyValue("--pen")) };
+  });
+  assert.deepEqual(colors.desk, colors.expectedDesk);
+  assert.deepEqual(colors.pen, colors.expectedPen);
   const draws=await p.evaluate(()=>window.draws);await p.waitForTimeout(200);assert.equal(await p.evaluate(()=>window.draws),draws);
   await p.emulateMedia({reducedMotion:'reduce'});await name(p).fill('再次减弱动效');await p.waitForTimeout(1800);
   assert.equal(await p.evaluate(()=>window.shots),2,'switching back cancels screenshot scheduling');
@@ -165,7 +218,7 @@ try{
  for(const [id,run]of Object.entries(cases)){
   if(selected.length&&!selected.includes(id))continue;
   const c=await browser.newContext({viewport:{width:1440,height:900},deviceScaleFactor:2,reducedMotion:'reduce'});
-  await c.route('https://**',r=>r.abort());
+  await c.route(/^https?:/,r=>r.abort());
   const errors=[];c.on('page',p=>p.on('pageerror',e=>errors.push(e.message)));
   try{await run(c);assert.deepEqual(errors,[]);report.cases.push({id,status:'passed'});console.log(`PASS ${id}`);}
   catch(e){report.cases.push({id,status:'failed',error:e.message});console.error(`FAIL ${id}: ${e.stack}`);process.exitCode=1;}

@@ -83,3 +83,52 @@ describe("organization claims", () => {
       .toEqual(["message"]);
   });
 });
+
+it("allows ordinary English rewrites and checks technologies and stronger roles", () => {
+  expect(unsupportedClaims("Built services for customers.", "Worked on customer services.")).toEqual([]);
+  expect(unsupportedClaims("Spearheaded AWS and Kubernetes services.", "Worked on services.")).toEqual(["Spearheaded", "AWS", "Kubernetes"]);
+});
+
+it("checks English quantity units", () => {
+  expect(unsupportedClaims("Supported 5 projects", "Supported 5 users")).toContain("5 projects");
+});
+
+it.each([
+  "**Built** services for customers.",
+  '"Built" services.',
+  "'Built' services.",
+  "“Built” services.",
+  "‘Built’ services.",
+  "(Built services for customers.)",
+  "[Built services for customers.]",
+  '("Built" services for customers.)',
+  "Worked on services. **Built** services.",
+  "Worked on services!\n“Built” services.",
+  '"Worked on services." Built services.',
+  "“Worked on services.” Built services.",
+  "‘Worked on services?’ Built services.",
+  "**Worked on services.** Built services.",
+])("allows an ordinary sentence-initial verb behind formatting or quotes: %s", (next) => {
+  expect(unsupportedClaims(next, "Worked on customer services.")).toEqual([]);
+});
+
+it.each(["**Built** services.", '"Built" services.', "“Built” services.", "‘Built’ services."])(
+  "recognizes English when formatting or quotes separate the only words: %s", (next) => {
+    expect(unsupportedClaims(next, "Services.")).toEqual([]);
+  },
+);
+
+it.each([
+  ["Worked at **Google** on services.", ["Google"]],
+  ['Worked with "Figma" on services.', ["Figma"]],
+  ["Worked on services (Salesforce).", ["Salesforce"]],
+  ["Worked on tools (Jira, etc.) Confluence services.", ["Jira", "Confluence"]],
+  ["**AWS** services for customers.", ["AWS"]],
+  ["“React” services for customers.", ["React"]],
+  ['("Kubernetes") services for customers.', ["Kubernetes"]],
+  ["**Spearheaded** services for customers.", ["Spearheaded"]],
+  ['"Led" services for customers.', ["Led"]],
+  ["**Head of** services for customers.", ["head of"]],
+])("still flags names, technologies and stronger roles behind formatting: %s", (next, claims) => {
+  expect(unsupportedClaims(next as string, "Worked on customer services.")).toEqual(claims);
+});

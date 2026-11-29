@@ -1,7 +1,10 @@
+import { EvidenceWarning } from "./EvidenceWarning";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SegmentThumb } from "@/components/ui/segment-thumb";
+import { Card } from "@/components/ui/card";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
+import { Badge } from "./ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { IconButton } from "./IconButton";
 import { ResizeHandle } from "./ResizeHandle";
@@ -10,8 +13,8 @@ import { useLanguage } from "@/lib/language";
 import { ENGLISH_DESIGN_OPTIONS, ENGLISH_TEMPLATES } from "@/lib/designLocale";
 import { cn, isFresh, markScrolled, scrollMotion } from "@/lib/utils";
 import { revertStyle, styleStale } from "../lib/storage";
-import { memo, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { AlertTriangle, ArrowUp, Check, CheckCheck, CircleCheck, KeyRound, MessageSquareDashed, Pencil, RotateCcw, Target, TextQuote, Undo2, X } from "lucide-react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowUp, Check, CheckCheck, CircleCheck, KeyRound, MessageSquareDashed, Pencil, RotateCcw, Target, TextQuote, Undo2, X } from "lucide-react";
 import type { Align, Design, Doc, ItemPayload, JobTarget, Message, NodeStyle, NodeType, Payload, Proposal, SectionPayload, TemplateId, Thread } from "../lib/types";
 import { editPayloadField, editableFields, findNode, flatten, getPayload, targetFacts, validatePayload } from "../lib/nodes";
 import { unsupportedClaims } from "../lib/check";
@@ -22,6 +25,7 @@ import { threadState } from "../lib/threads";
 import "./editor-upgrades.css";
 
 type Actions = {
+  service: string; progress: Record<string, number>;
   onCancel: (threadId: string) => void;
   onActivate: (t: Thread) => void;
   onReply: (threadId: string, text: string) => boolean;
@@ -59,8 +63,8 @@ export function CommentPanel({ doc, threads, activeId, heldId, busy, job, safeCo
   const open = threads.filter((t) => !t.resolved);
   const closed = threads.filter((t) => t.resolved);
   const list = threads.filter((t) => t.resolved === showResolved || t.id === heldId);
-  const openLabel = <>{t("批注", "Comments")} {open.length > 0 && <em>{open.length}</em>}</>;
-  const closedLabel = <>{t("已解决", "Resolved")} {closed.length > 0 && <em>{closed.length}</em>}</>;
+  const openLabel = <>{t("批注", "Comments")} {open.length > 0 && <Badge variant="secondary" className="rounded-full px-1">{open.length}</Badge>}</>;
+  const closedLabel = <>{t("已解决", "Resolved")} {closed.length > 0 && <Badge variant="secondary" className="rounded-full px-1">{closed.length}</Badge>}</>;
   // Threads that land together (a tailoring pass) come in one after another, top to bottom.
   const arriving = list.filter((t) => isFresh(t.messages[0]?.at)).map((t) => t.id);
 
@@ -76,7 +80,7 @@ export function CommentPanel({ doc, threads, activeId, heldId, busy, job, safeCo
   useEffect(() => {
     const before = wasBusy.current;
     wasBusy.current = busy;
-    if ([...busy].some((id) => !before.has(id))) setAnnouncement(t("DeepSeek 正在修改", "DeepSeek is editing"));
+    if ([...busy].some((id) => !before.has(id))) setAnnouncement(t(`${actions.service} 正在修改`, `${actions.service} is editing`));
     for (const id of before) {
       const thread = threads.find((x) => x.id === id);
       if (busy.has(id) || !thread) continue;
@@ -86,32 +90,31 @@ export function CommentPanel({ doc, threads, activeId, heldId, busy, job, safeCo
         ? t(`第 ${n} 条批注的方案已生成`, `Suggestion ready for comment ${n}`)
         : t(`第 ${n} 条批注有新回复`, `New reply to comment ${n}`));
     }
-  }, [busy, threads, t]);
+  }, [busy, threads, t, actions.service]);
 
   return (
-    <aside className="panel right chrome">
+    <aside aria-label={t("批注栏", "Comments panel")} className="panel right chrome">
       <p className="sr-only" aria-live="polite">{announcement}</p>
       <div className="panel-head">
         <Tabs className="min-w-0 flex-1" value={showResolved ? "closed" : "open"} onValueChange={(v) => setShowResolved(v === "closed")}>
           <TabsList aria-label={t("批注状态", "Comment status")} className="grid w-full grid-flow-col auto-cols-fr">
-            <SegmentThumb index={showResolved ? 1 : 0} labels={[openLabel, closedLabel]} />
             <TabsTrigger value="open" id={`${tabsId}-open`} aria-controls={`${tabsId}-open-panel`}>{openLabel}</TabsTrigger>
             <TabsTrigger value="closed" id={`${tabsId}-closed`} aria-controls={`${tabsId}-closed-panel`}>{closedLabel}</TabsTrigger>
           </TabsList>
         </Tabs>
         {hasKey ? (
           <Tooltip>
-            <TooltipTrigger asChild><button className="key-pill" onClick={onKey}><i className="dot" />{t("已连接", "Connected")}</button></TooltipTrigger>
-            <TooltipContent side="bottom">{t("DeepSeek 已连接，点击更换 Key", "DeepSeek is connected. Select to change the key.")}</TooltipContent>
+            <TooltipTrigger render={<Button variant="outline" size="xs" className="key-pill" onClick={onKey} />}><i className="dot" />{t("已连接", "Connected")}</TooltipTrigger>
+            <TooltipContent side="bottom">{t(`${actions.service} 已连接，点击更换 Key`, `${actions.service} is connected. Select to change the key.`)}</TooltipContent>
           </Tooltip>
         ) : (
-          <Button variant="attention" size="sm" onClick={onKey}><KeyRound size={13} />{t("填写 API Key", "Set API key")}</Button>
+          <Button size="sm" onClick={onKey}><KeyRound size={13} />{t("填写 API Key", "Set API key")}</Button>
         )}
       </div>
       <div hidden role="tabpanel" id={`${tabsId}-${showResolved ? "open" : "closed"}-panel`} aria-labelledby={`${tabsId}-${showResolved ? "open" : "closed"}`} />
       <div className="thread-list" key={showResolved ? "closed" : "open"} role="tabpanel" id={`${tabsId}-${showResolved ? "closed" : "open"}-panel`} aria-labelledby={`${tabsId}-${showResolved ? "closed" : "open"}`} tabIndex={list.length ? undefined : 0} onScroll={markScrolled}>
         {job && !showResolved && (
-          <div className={cn("job", job !== seenJob.current && "fresh")}>
+          <Card className={cn("job", job !== seenJob.current && "fresh")}>
             <div className="job-head">
               <Target size={14} /><b>{t("岗位匹配", "Job match")}</b>
               <IconButton size="icon-sm" label={t("关闭岗位匹配", "Close job match")} onClick={onClearJob}><X size={14} /></IconButton>
@@ -120,63 +123,39 @@ export function CommentPanel({ doc, threads, activeId, heldId, busy, job, safeCo
               <span title={job.summary}>{t("当前：", "Current: ")}{job.summary || t("岗位匹配", "Job match")}</span>
               {job.history.map((past, i) => {
                 const label = past.summary || t(`历史岗位 ${i + 1}`, `Past job ${i + 1}`);
-                return past.id && <button key={past.id} title={past.summary} disabled={!onSelectJob}
-                  onClick={() => onSelectJob?.(past.id!)} aria-label={t(`切换岗位：${label}`, `Switch to ${label}`)}>{label}</button>;
+                return past.id && <Button size="xs" variant="outline" key={past.id} title={past.summary} disabled={!onSelectJob}
+                  onClick={() => onSelectJob?.(past.id!)} aria-label={t(`切换岗位：${label}`, `Switch to ${label}`)}>{label}</Button>;
               })}
             </div>}
             {job.summary && <p>{job.summary}</p>}
-            {!!job.matched?.length && <><b className="job-covered">{t("AI 认为已有依据，请核对", "Check the matches found by AI")}</b><ul>{job.matched.map((m, i) => <li key={`${i}-${m}`}>{m}</li>)}</ul></>}
+            {!!job.matched?.length && <><b className="job-covered">{t("AI 认为已有依据，请核对", "AI found support for these. Please verify.")}</b><ul>{job.matched.map((m, i) => <li key={`${i}-${m}`}>{m}</li>)}</ul></>}
             {job.missing.length > 0 && (
               <>
                 <b className="job-gap">{t("简历没有覆盖，AI 不会替你写进去", "Requirements missing from the resume")}</b>
-                <ul>{job.missing.map((m) => <li key={m}>{m}</li>)}</ul>
+                <ul>{job.missing.map((m, i) => <li key={`${i}-${m}`}>{m}</li>)}</ul>
               </>
             )}
             {safeCount > 0 && (
-              <Button variant="outline" size="sm" className="mt-2.5 h-auto min-h-7 w-full whitespace-normal py-1" onClick={onAcceptSafe}><CheckCheck size={13} />{t(`接受 ${safeCount} 处未发现明显风险的修改（仍需核对）`, `Accept ${safeCount} suggested edits (verify them first)`)}</Button>
+              <Button variant="outline" size="sm" className="mt-2.5 h-auto min-h-7 w-full whitespace-normal py-1" onClick={onAcceptSafe}><CheckCheck size={13} />{t(`接受 ${safeCount} 处未发现明显风险的修改（仍需核对）`, `Accept ${safeCount} ${safeCount === 1 ? "change" : "changes"} with no obvious risk`)}</Button>
             )}
-          </div>
+          </Card>
         )}
-        {list.length === 0 && !job && (
-          showResolved ? (
-            <div className="empty">
-              <MessageSquareDashed size={20} strokeWidth={1.5} />
-              <p>{t("还没有已解决的批注", "No resolved comments yet")}</p>
-              <p className="hint">{t("接受或拒绝方案后，批注会移到这里。", "Accept or reject a suggestion to move the comment here.")}<br />{t("也可以点批注右上角的 ✓。", "You can also select ✓ on a comment.")}</p>
-            </div>
-          ) : (
-            <div className="empty guide">
-              <svg viewBox="0 0 116 76" aria-hidden="true">
-                <defs>
-                  <linearGradient id="guide-fade-g" x1="0" x2="0" y1="0" y2="1">
-                    <stop offset=".55" stopColor="#fff" />
-                    <stop offset="1" stopColor="#fff" stopOpacity="0" />
-                  </linearGradient>
-                  <mask id="guide-fade"><rect width="116" height="76" fill="url(#guide-fade-g)" /></mask>
-                </defs>
-                <g className="fade">
-                  <rect className="sheet" x=".5" y=".5" width="84" height="90" rx="2" />
-                  <line className="ln strong" x1="9" x2="33" y1="10" y2="10" />
-                  <line className="ln" x1="9" x2="52" y1="16" y2="16" />
-                  <line className="ln" x1="9" x2="22" y1="26" y2="26" />
-                  <line className="ln" x1="9" x2="76" y1="31.5" y2="31.5" />
-                  <line className="ln" x1="9" x2="68" y1="38" y2="38" />
-                  <line className="ln" x1="9" x2="72" y1="44.5" y2="44.5" />
-                  <line className="ln" x1="9" x2="22" y1="56" y2="56" />
-                  <line className="ln" x1="9" x2="74" y1="61.5" y2="61.5" />
-                  <line className="ln" x1="9" x2="60" y1="68" y2="68" />
-                </g>
-                <path className="mark" pathLength="1" d="M7.5 41.2C22 39.8 36 41.6 50 40.5S64 40 70.5 41.4" />
-                <path className="drop" d="M78 35.5a5.5 5.5 0 1 1 5.5 5.5H78z" />
-              </svg>
-              <h3>{t("圈出想改的地方", "Mark what you want to change")}</h3>
-              <ol>
-                <li>{t("点击简历上的一句话，或拖选几个字", "Click a line in the resume or select some text")}</li>
-                <li>{t("写下想怎么改", "Describe the change you want")}</li>
-                <li>{t("看过对比，再决定是否接受", "Review the changes before you accept them")}</li>
-              </ol>
-            </div>
-          )
+        {list.length === 0 && (!job || showResolved) && (
+          <Empty className="px-4 py-12">
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><MessageSquareDashed aria-hidden="true" /></EmptyMedia>
+              <EmptyTitle className="text-base">{showResolved ? t("还没有已解决的批注", "No resolved comments yet") : t("圈出想改的地方", "Mark what you want to change")}</EmptyTitle>
+              {showResolved ? (
+                <EmptyDescription>{t("接受或拒绝方案后，批注会移到这里。", "Accept or reject a suggestion to move the comment here.")}<br />{t("也可以点批注右上角的 ✓。", "You can also select ✓ on a comment.")}</EmptyDescription>
+              ) : (
+                <ol className="mt-3 list-decimal space-y-1 ps-5 text-start text-sm text-muted-foreground">
+                  <li>{t("点击简历上的一句话，或拖选几个字", "Click a line in the resume or select some text")}</li>
+                  <li>{t("写下想怎么改", "Describe the change you want")}</li>
+                  <li>{t("看过对比，再决定是否接受", "Review the changes before you accept them")}</li>
+                </ol>
+              )}
+            </EmptyHeader>
+          </Empty>
         )}
         {list.map((t) => (
           <ThreadCard
@@ -199,28 +178,49 @@ export function CommentPanel({ doc, threads, activeId, heldId, busy, job, safeCo
   );
 }
 
+/**
+ * The button Enter presses with focus at `at`: from the card itself its first pending change that can be accepted,
+ * from such a button that button, and from any other control none.
+ */
+function enterTarget(card: HTMLElement | null, at: Element | null) {
+  if (!card || !at || !card.contains(at)) return null;
+  const primary = ".proposal.pending [data-primary]:not(:disabled)";
+  const control = at.closest("input, textarea, button, a, [role=checkbox], [tabindex]:not(.thread)");
+  if (!control) return card.querySelector<HTMLButtonElement>(primary);
+  return control.matches(primary) ? control as HTMLButtonElement : null;
+}
+
 function ThreadCard({ thread, index, doc, active, held, busy, arrival, next, onHover, ...a }: Actions & {
   thread: Thread; index: number; doc: Doc; active: boolean; held: boolean; busy: boolean; arrival: number; next: string | null;
   onHover: (threadId: string | null) => void;
 }) {
   const { english, t } = useLanguage();
   const ref = useRef<HTMLDivElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const justDecided = useRef(false);
   const [draft, setDraft] = useState("");
+  // The message whose change Enter would accept while focus is in this card, the one place ↵ is shown.
+  const [focused, setFocused] = useState<string | null>(null);
+  const trackFocus = () => setFocused(enterTarget(ref.current, document.activeElement)?.closest<HTMLElement>("[data-message]")?.dataset.message ?? null);
+  // Checked after each render too: a new change moves the target, and a removed button loses focus without a blur.
+  useLayoutEffect(trackFocus);
   const gone = !getPayload(doc.resume, thread.targetId);
   const label = english && findNode(doc.resume, thread.targetId)?.label === thread.label
     ? findNode(doc.resume, thread.targetId, true)?.label ?? thread.label : thread.label;
 
-  // Enter accepts the open card's pending change, as its button's ↵ says, unless something else holds the key:
-  // a field, a button, the page's own Enter.
+  // Enter accepts the open card's pending change, as its button's ↵ says, only with focus in that card and outside
+  // its fields and buttons. A change with an evidence warning has no such shortcut, and a held key doesn't repeat it.
   useEffect(() => {
     if (!active) return;
     const keys = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Enter" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (e.key !== "Enter" || e.repeat || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       const at = e.target as HTMLElement;
-      const free = at === document.body || (ref.current?.contains(at) && !at.closest("input, textarea, button, a, [role=checkbox], [tabindex]:not(.thread)"));
-      if (!free || document.querySelector("[role=dialog]")) return;
-      const primary = ref.current?.querySelector<HTMLButtonElement>(".proposal.pending [data-primary]:not(:disabled)");
-      if (!primary) return;
+      const card = ref.current;
+      const primary = enterTarget(card, at);
+      // A focused button takes Enter by itself.
+      if (!card || !primary || primary.contains(at)) return;
+      const { width, height } = card.getBoundingClientRect();
+      if (card.offsetParent === null || !width || !height || document.querySelector("[role=dialog]")) return;
       e.preventDefault();
       primary.click();
     };
@@ -231,6 +231,17 @@ function ThreadCard({ thread, index, doc, active, held, busy, arrival, next, onH
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: "nearest", behavior: scrollMotion() });
   }, [active]);
+
+  // The way on takes focus once, in the render that shows the user's decision, and never from a field.
+  useEffect(() => {
+    const decided = justDecided.current;
+    justDecided.current = false;
+    if (decided && !document.activeElement?.matches("input, textarea, [contenteditable=true]")) nextButton.current?.focus();
+  });
+  const decide: Pick<Actions, "onAccept" | "onReject"> = {
+    onAccept: (...args) => { justDecided.current = true; a.onAccept(...args); },
+    onReject: (...args) => { justDecided.current = true; a.onReject(...args); },
+  };
 
   const first = thread.messages[0];
   const replies = thread.messages.length - 1;
@@ -254,14 +265,15 @@ function ThreadCard({ thread, index, doc, active, held, busy, arrival, next, onH
   };
 
   return (
-    <div ref={ref} data-thread={thread.id} data-state={state} className={cn("thread", active && "on", folded && "folded", arrival >= 0 && "fresh")}
+    <div ref={ref} tabIndex={-1} data-thread={thread.id} data-state={state} className={cn("thread", active && "on", folded && "folded", arrival >= 0 && "fresh")}
       style={arrival > 0 ? { "--i": arrival } as CSSProperties : undefined} onClick={() => a.onActivate(thread)}
+      onFocus={trackFocus} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(null); }}
       onMouseEnter={() => onHover(thread.id)} onMouseLeave={() => onHover(null)}>
       <div className="thread-head">
         {thread.resolved
           ? <span className="num done"><Check size={11} strokeWidth={2.5} aria-hidden="true" /><span className="sr-only">{t("已解决", "Resolved")}</span></span>
           : index > 0 && <span className="num">{index}</span>}
-        <button className="target" aria-expanded={active}>{label}{gone && t("（已删除）", " (deleted)")}</button>
+        <Button variant="ghost" size="xs" className="target shrink justify-start" aria-expanded={active}><span className="truncate">{label}{gone && t("（已删除）", " (deleted)")}</span></Button>
         {first && <time className="when" dateTime={new Date(first.at).toISOString()}>{ago(first.at, english)}</time>}
         {thread.messages.some((m) => m.role === "ai") && <span className="spark" aria-hidden="true" />}
         <IconButton
@@ -274,35 +286,36 @@ function ThreadCard({ thread, index, doc, active, held, busy, arrival, next, onH
         </IconButton>
       </div>
       {(folded ? thread.messages.slice(0, 1) : thread.messages).map((m, i) => (
-        <MessageView key={m.id} thread={thread} message={m} doc={doc} first={i === 0} last={folded || i === thread.messages.length - 1} busy={busy} active={active} {...a} />
+        <MessageView key={m.id} thread={thread} message={m} doc={doc} first={i === 0} last={folded || i === thread.messages.length - 1} busy={busy} active={active} showEnter={focused === m.id} {...a} {...decide} />
       ))}
       {folded && !busy && (replies > 0 || waiting) && <p className="replies">
         {replies > 0 && t(`${replies} 条回复`, `${replies} ${replies === 1 ? "reply" : "replies"}`)}
         {waiting && <em>{replies > 0 && " · "}{waiting}</em>}
       </p>}
       {next && (
-        <Button variant="outline" size="sm" className="mt-2" autoFocus onClick={(e) => {
+        <Button ref={nextButton} variant="outline" size="sm" className="mt-2" onClick={(e) => {
           e.stopPropagation();
           a.onNext(next);
           requestAnimationFrame(() => {
-            const bar = `[data-thread="${next}"] .proposal.pending .actions`;
-            (document.querySelector<HTMLElement>(`${bar} [data-primary]`) ?? document.querySelector<HTMLElement>(`${bar} button`))?.focus({ preventScroll: true });
+            const card = `[data-thread="${next}"]`;
+            // Without a safe accept to land on, focus rests on the card, where another Enter decides nothing.
+            (document.querySelector<HTMLElement>(`${card} .proposal.pending .actions [data-primary]`) ?? document.querySelector<HTMLElement>(card))?.focus({ preventScroll: true });
           });
         }}>{t("下一条待处理 →", "Next pending comment →")}</Button>
       )}
-      {busy && <p className="thinking"><span>{t("DeepSeek 正在修改", "DeepSeek is editing")}</span><Button variant="outline" size="sm" onClick={() => a.onCancel(thread.id)}>{t("取消", "Cancel")}</Button></p>}
+      {busy && <p className="thinking"><span>{t(`${a.service} 正在修改`, `${a.service} is editing`)}</span>{!!a.progress[thread.id] && <small>{a.progress[thread.id]} {t("字符", "characters")}</small>}<Button variant="outline" size="sm" onClick={() => a.onCancel(thread.id)}>{t("取消", "Cancel")}</Button></p>}
       {active && (!thread.resolved || held) && !gone && (
         <div className="reply" onClick={(e) => e.stopPropagation()}>
-          <textarea rows={1} value={draft} aria-label={t("继续回复批注", "Reply to comment")} placeholder={t("继续说", "Write a reply")} onChange={(e) => setDraft(e.target.value)} onKeyDown={keys} />
-          <button className="send" disabled={!draft.trim() || busy} onClick={send} aria-label={t("发送", "Send")}><ArrowUp size={14} /></button>
+          <Textarea rows={1} className="min-h-9 pe-9 max-sm:min-h-9 pointer-coarse:min-h-14 pointer-coarse:py-3 pointer-coarse:pe-14" value={draft} aria-label={t("继续回复批注", "Reply to comment")} placeholder={t("继续说", "Write a reply")} onChange={(e) => setDraft(e.target.value)} onKeyDown={keys} />
+          <Button size="icon-xs" className="send absolute right-1.5 top-1.5" disabled={!draft.trim() || busy} onClick={send} aria-label={t("发送", "Send")}><ArrowUp size={14} /></Button>
         </div>
       )}
     </div>
   );
 }
 
-function MessageView({ thread, message: m, doc, first, last, busy, active, ...a }: Actions & {
-  thread: Thread; message: Message; doc: Doc; first: boolean; last: boolean; busy: boolean; active: boolean;
+function MessageView({ thread, message: m, doc, first, last, busy, active, showEnter, ...a }: Actions & {
+  thread: Thread; message: Message; doc: Doc; first: boolean; last: boolean; busy: boolean; active: boolean; showEnter: boolean;
 }) {
   const { t } = useLanguage();
   // The rail runs on to the next message, and to the thinking line under the last one while DeepSeek works.
@@ -319,17 +332,17 @@ function MessageView({ thread, message: m, doc, first, last, busy, active, ...a 
   const formatting = m.proposal?.kind === "nodeStyle" || m.proposal?.kind === "style";
   const text = formatting ? m.text.match(/暂时做不到：.*$/)?.[0] ?? "" : m.text;
   return (
-    <div className={cn("msg ai", isFresh(m.at) && "fresh", chain && "chain", m.proposal && !m.failed && "lead")}>
-      {text && <p className={m.failed ? "fail" : formatting ? "cant" : ""}>{text}</p>}
+    <div data-message={m.id} className={cn("msg ai", isFresh(m.at) && "fresh", chain && "chain", m.proposal && !m.failed && "lead")}>
+      {text && <p className={m.failed ? "fail" : formatting ? "cant" : ""}>{formatting ? text.replace("暂时做不到：", t("暂时做不到：", "Not supported yet: ")) : text}</p>}
       {m.options && m.options.length > 0 && last && !busy && !thread.resolved && (
         <div className="options" onClick={(e) => e.stopPropagation()}>
-          {m.options.map((o) => <button key={o} onClick={() => a.onOption(thread.id, o)}>{o}</button>)}
+          {m.options.map((o) => <Button variant="outline" size="sm" className="h-auto whitespace-normal text-left sm:h-auto" key={o} onClick={() => a.onOption(thread.id, o)}>{o}</Button>)}
         </div>
       )}
       {m.failed && (
         <Button variant="outline" size="sm" onClick={() => a.onRetry(thread.id, m.id)}><RotateCcw size={12} />{t("重试", "Retry")}</Button>
       )}
-      {m.proposal && <ProposalCard threadId={thread.id} messageId={m.id} proposal={m.proposal} doc={doc} active={active} {...a} />}
+      {m.proposal && <ProposalCard threadId={thread.id} messageId={m.id} proposal={m.proposal} doc={doc} active={active} showEnter={showEnter} {...a} />}
     </div>
   );
 }
@@ -383,8 +396,8 @@ function styleValue(k: string, v: unknown, english: boolean): string {
   return english ? ENGLISH_DESIGN_OPTIONS[name] ?? name : name;
 }
 
-function ProposalCard({ threadId, messageId, proposal: p, doc, active, ...a }: Actions & {
-  threadId: string; messageId: string; proposal: Proposal; doc: Doc; active: boolean;
+function ProposalCard({ threadId, messageId, proposal: p, doc, active, showEnter, ...a }: Actions & {
+  threadId: string; messageId: string; proposal: Proposal; doc: Doc; active: boolean; showEnter: boolean;
 }) {
   const { english, t } = useLanguage();
   const [editing, setEditing] = useState(false);
@@ -414,7 +427,7 @@ function ProposalCard({ threadId, messageId, proposal: p, doc, active, ...a }: A
     if (p.status !== "pending") {
       return (
         <div className={`proposal ${p.status} folded`} {...stop}>
-          <Footer proposal={p} active={active} canAccept canRevert={applied} summary={shown.map((k) => nodeStyleSummary(k, p.patch[k], english)).join(t("、", ", "))}
+          <Footer proposal={p} active={active} showEnter={showEnter} canAccept canRevert={applied} summary={shown.map((k) => nodeStyleSummary(k, p.patch[k], english)).join(t("、", ", "))}
             onAccept={() => {}} onReject={() => {}} onRevert={revert} />
         </div>
       );
@@ -430,7 +443,7 @@ function ProposalCard({ threadId, messageId, proposal: p, doc, active, ...a }: A
         </ul>
         {p.why && <p className="why">{p.why}</p>}
         {stale && <p className="stale">{t("这些格式已经改过了，这个方案不能再直接使用。", "The formatting has changed. This suggestion no longer applies.")}</p>}
-        <Footer proposal={p} active={active} canAccept={!stale} canRevert={applied} onAccept={() => a.onAccept(threadId, messageId)}
+        <Footer proposal={p} active={active} showEnter={showEnter} canAccept={!stale} canRevert={applied} onAccept={() => a.onAccept(threadId, messageId)}
           onReject={() => a.onReject(threadId, messageId)} onRevert={revert} />
       </div>
     );
@@ -446,7 +459,7 @@ function ProposalCard({ threadId, messageId, proposal: p, doc, active, ...a }: A
     if (p.status !== "pending") {
       return (
         <div className={`proposal ${p.status} folded`} {...stop}>
-          <Footer proposal={p} active={active} canAccept summary={entries.map(([k, v]) => `${styleName(k)} ${styleValue(k, v, english)}`).join(t("、", ", "))}
+          <Footer proposal={p} active={active} showEnter={showEnter} canAccept summary={entries.map(([k, v]) => `${styleName(k)} ${styleValue(k, v, english)}`).join(t("、", ", "))}
             onAccept={() => {}} onReject={() => {}} onRevert={() => a.onRevert(threadId, messageId)} canRevert={!!revertStyle(doc.design, p)} />
         </div>
       );
@@ -460,7 +473,7 @@ function ProposalCard({ threadId, messageId, proposal: p, doc, active, ...a }: A
         </ul>
         <p className="why">{t("作用于整份简历。", "Applies to the entire resume. ")}{p.why}</p>
         {stale && <p className="stale">{t("这些版式已经改过了，这个方案不能再直接使用。", "The layout has changed. This suggestion no longer applies.")}</p>}
-        <Footer proposal={p} active={active} canAccept={!stale} onAccept={() => a.onAccept(threadId, messageId)}
+        <Footer proposal={p} active={active} showEnter={showEnter} canAccept={!stale} onAccept={() => a.onAccept(threadId, messageId)}
           onReject={() => a.onReject(threadId, messageId)} onRevert={() => a.onRevert(threadId, messageId)} canRevert={!!revertStyle(doc.design, p)} />
       </div>
     );
@@ -485,6 +498,7 @@ function ProposalCard({ threadId, messageId, proposal: p, doc, active, ...a }: A
         why={p.why}
         onPreview={(after) => a.onPreview(after ? { ...p, after } : null)}
         active={active}
+        showEnter={showEnter}
         onReject={() => a.onReject(threadId, messageId)}
         onAccept={(after) => a.onAccept(threadId, messageId, JSON.stringify(after) === JSON.stringify(p.after) ? undefined : after)}
       />
@@ -506,16 +520,10 @@ function ProposalCard({ threadId, messageId, proposal: p, doc, active, ...a }: A
           <Diff before={beforeText} after={afterText} />
           {p.why && pending && <p className="why">{p.why}</p>}
           {pending && p.unsupported.length > 0 && (
-            <div className="unsupported">
-              <AlertTriangle size={13} />
-              <div>
-                <b>{t("当前组件的原文未支持这些内容", "The original text does not support these details.")}</b>
-                <p>{p.unsupported.map((u) => <code key={u}>{u}</code>)}</p>
-              </div>
-            </div>
+            <EvidenceWarning title={t("当前组件的原文未支持这些内容", "The original text does not support these details.")} details={p.unsupported} />
           )}
           {stale && <p className="stale">{t("这段内容已经改过了，这个方案不能再直接使用。", "This text has changed. The suggestion no longer applies.")}</p>}
-          <Footer proposal={p} active={active} canAccept={!stale} warned={p.unsupported.length > 0} canRevert={canRevert}
+          <Footer proposal={p} active={active} showEnter={showEnter} canAccept={!stale} warned={p.unsupported.length > 0} canRevert={canRevert}
             onAccept={() => a.onAccept(threadId, messageId)} onReject={() => a.onReject(threadId, messageId)}
             onRevert={() => a.onRevert(threadId, messageId)}
             onEdit={isText && !stale ? () => setEditing(true) : undefined} />
@@ -544,8 +552,8 @@ const Diff = memo(function Diff({ before, after }: { before: string; after: stri
   );
 });
 
-function RowsCard({ rows, type, before, initial, evidence, why, onPreview, active, onAccept, onReject }: {
-  rows: ReturnType<typeof changedRows>; type: NodeType; before: Payload; initial: Payload; evidence: string; why: string; active: boolean;
+function RowsCard({ rows, type, before, initial, evidence, why, onPreview, active, showEnter, onAccept, onReject }: {
+  rows: ReturnType<typeof changedRows>; type: NodeType; before: Payload; initial: Payload; evidence: string; why: string; active: boolean; showEnter: boolean;
   onPreview: (after: Payload | null) => void; onAccept: (after: Payload) => void; onReject: () => void;
 }) {
   const { english, t } = useLanguage();
@@ -605,7 +613,7 @@ function RowsCard({ rows, type, before, initial, evidence, why, onPreview, activ
       onFocusCapture={() => preview()} onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onPreview(null); }}>
       {rows.map((r, i) => (
         <div key={r.key} className={cn("row proposal-row", !keep.has(r.key) && "off")}>
-          <Checkbox aria-label={t(`接受第 ${i + 1} 处修改`, `Accept edit ${i + 1}`)} className="mt-1 data-[state=checked]:border-pen data-[state=checked]:bg-pen" checked={keep.has(r.key)} onCheckedChange={() => flip(r.key)} />
+          <Checkbox aria-label={t(`接受第 ${i + 1} 处修改`, `Accept edit ${i + 1}`)} className="mt-1" checked={keep.has(r.key)} onCheckedChange={() => flip(r.key)} />
           <div className="row-content">
             {editing?.key === r.key ? <div className="row-editor">
               {editableFields(editing.type, editing.payload, english).map((field) => <label key={field.key}><span>{field.label}</span>
@@ -616,26 +624,30 @@ function RowsCard({ rows, type, before, initial, evidence, why, onPreview, activ
                 <Button size="sm" disabled={!validatePayload(editing.type, editing.payload)} onClick={saveRow}>{t("保存这处微调", "Save adjustment")}</Button></div>
             </div> : <>
               <Diff before={r.before} after={shown.get(r.key) ?? r.before} />
-              <button className="row-edit" onClick={() => beginEdit(r.key)} aria-label={t(`微调第 ${i + 1} 处修改`, `Adjust edit ${i + 1}`)}><Pencil size={11} />{t("改一下", "Adjust")}</button>
+              <Button variant="ghost" size="xs" className="row-edit" onClick={() => beginEdit(r.key)} aria-label={t(`微调第 ${i + 1} 处修改`, `Adjust edit ${i + 1}`)}><Pencil size={11} />{t("改一下", "Adjust")}</Button>
             </>}
           </div>
         </div>
       ))}
       {why && <p className="why">{why}</p>}
       {risky.length > 0 && (
-        <div className="unsupported">
-          <AlertTriangle size={13} />
-          <div><b>{t("当前组件的原文未支持这些内容", "The original text does not support these details.")}</b><p>{risky.map((u) => <code key={u}>{u}</code>)}</p></div>
-        </div>
+        <EvidenceWarning title={t("当前组件的原文未支持这些内容", "The original text does not support these details.")} details={risky} />
       )}
       <div className="actions">
         <Button variant="outline" size="sm" onClick={onReject}>{t("全部拒绝", "Reject all")}</Button>
-        <Button variant={risky.length ? "warn" : "default"} size="sm" data-primary disabled={keep.size === 0 || !!editing || !valid} onClick={() => valid && onAccept(valid)}>
-          <Check size={13} />{risky.length ? t("我确认属实，", "I confirm the details. ") : ""}{t(`接受 ${keep.size}/${rows.length} 处`, `Accept ${keep.size}/${rows.length} edits`)}{active && <kbd aria-hidden="true">↵</kbd>}
+        <Button variant={risky.length ? "destructive-outline" : "default"} size="sm" data-primary={!risky.length || undefined} disabled={keep.size === 0 || !!editing || !valid} onClick={() => valid && onAccept(valid)}>
+          <Check size={13} />{risky.length
+            ? t(`我确认属实，接受 ${keep.size}/${rows.length} 处`, `Confirm and accept ${keep.size}/${rows.length}`)
+            : <>{t(`接受 ${keep.size}/${rows.length} 处`, `Accept ${keep.size}/${rows.length} edits`)}{active && <EnterKey show={showEnter} />}</>}
         </Button>
       </div>
     </div>
   );
+}
+
+/** Keeps its space while hidden: focus moves on pointer down, and the buttons must not slide from under the pointer. */
+function EnterKey({ show }: { show: boolean }) {
+  return <kbd aria-hidden="true" className={show ? undefined : "invisible"}>↵</kbd>;
 }
 
 function EditBox({ initial, evidence, onCancel, onSave, onPreview }: {
@@ -647,17 +659,17 @@ function EditBox({ initial, evidence, onCancel, onSave, onPreview }: {
   return (
     <>
       <Textarea rows={4} value={text} aria-label={t("修改后的内容", "Edited text")} autoFocus onChange={(e) => { setText(e.target.value); onPreview(e.target.value.trim() || null); }} />
-      {risky.length > 0 && <div className="unsupported"><AlertTriangle size={13} /><div><b>{t("当前组件的原文未支持这些内容", "The original text does not support these details.")}</b><p>{risky.map((u) => <code key={u}>{u}</code>)}</p></div></div>}
+      {risky.length > 0 && <EvidenceWarning title={t("当前组件的原文未支持这些内容", "The original text does not support these details.")} details={risky} />}
       <div className="actions">
         <Button variant="outline" size="sm" onClick={onCancel}>{t("取消", "Cancel")}</Button>
-        <Button size="sm" variant={risky.length ? "warn" : "default"} disabled={!text.trim()} onClick={() => onSave(text.trim())}><Check size={13} />{risky.length ? t("我确认属实，接受修改后的版本", "Confirm details and accept the edited version") : t("接受修改后的版本", "Accept the edited version")}</Button>
+        <Button size="sm" variant={risky.length ? "destructive-outline" : "default"} disabled={!text.trim()} onClick={() => onSave(text.trim())}><Check size={13} />{risky.length ? t("我确认属实，接受修改后的版本", "Confirm and accept the edited version") : t("接受修改后的版本", "Accept the edited version")}</Button>
       </div>
     </>
   );
 }
 
-function Footer({ proposal: p, active, canAccept, warned, canRevert, summary, onAccept, onReject, onRevert, onEdit }: {
-  proposal: Proposal; active: boolean; canAccept: boolean; warned?: boolean; canRevert: boolean; summary?: string;
+function Footer({ proposal: p, active, showEnter, canAccept, warned, canRevert, summary, onAccept, onReject, onRevert, onEdit }: {
+  proposal: Proposal; active: boolean; showEnter: boolean; canAccept: boolean; warned?: boolean; canRevert: boolean; summary?: string;
   onAccept: () => void; onReject: () => void; onRevert: () => void; onEdit?: () => void;
 }) {
   const { t } = useLanguage();
@@ -676,8 +688,8 @@ function Footer({ proposal: p, active, canAccept, warned, canRevert, summary, on
       {onEdit && <Button variant="outline" size="sm" onClick={onEdit}>{t("改一下", "Adjust")}</Button>}
       <Button variant="outline" size="sm" onClick={onReject}>{t("拒绝", "Reject")}</Button>
       {canAccept && (
-        <Button variant={warned ? "warn" : "default"} size="sm" data-primary onClick={onAccept}>
-          <Check size={13} />{warned ? t("我确认属实，接受", "Confirm details and accept") : t("接受", "Accept")}{active && <kbd aria-hidden="true">↵</kbd>}
+        <Button variant={warned ? "destructive-outline" : "default"} size="sm" data-primary={!warned || undefined} onClick={onAccept}>
+          <Check size={13} />{warned ? t("我确认属实，接受", "Confirm and accept") : <>{t("接受", "Accept")}{active && <EnterKey show={showEnter} />}</>}
         </Button>
       )}
     </div>
