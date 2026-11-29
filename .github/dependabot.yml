@@ -1,15 +1,13 @@
 version: 2
 updates:
+  # npm: alerts only. Redline.html must match a verified build, so dependency
+  # upgrades are made in the development repository, verified with
+  # `npm run verify:release`, and then synced here.
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
-    groups:
-      dev-dependencies:
-        dependency-type: development
-      production-dependencies:
-        dependency-type: production
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule:
