@@ -1,5 +1,7 @@
 # Redline
 
+[![CI](https://github.com/zixun-ai/redline/actions/workflows/ci.yml/badge.svg)](https://github.com/zixun-ai/redline/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Redline is a local-first résumé editor. Edit the sample résumé, compare AI suggestions with the original text, and export to PDF. Suggestions change the résumé after you accept them.
 
 [Try Redline in your browser](https://zixun-ai.github.io/redline/) · [Offline HTML](./Redline.html) · [中文使用说明](#中文使用说明)

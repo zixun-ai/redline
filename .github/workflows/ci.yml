@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Type check and build
+        run: npm run build
+      - name: Offline HTML matches this build
+        run: |
+          if cmp -s dist/index.html Redline.html; then
+            echo "Redline.html matches dist/index.html"
+          else
+            echo "::error file=Redline.html::Redline.html differs from the build output. Run npm run verify:release and commit the result."
+            exit 1
+          fi
